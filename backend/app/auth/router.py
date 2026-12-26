@@ -18,6 +18,12 @@ from app.schemas import (
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 settings = get_settings()
 
+# Where links in emails lead. Supabase must allow these addresses (URL
+# Configuration > Redirect URLs), or it uses its Site URL instead.
+SITE = settings.frontend_url.rstrip("/")
+CONFIRMED_URL = f"{SITE}/auth/login"
+RESET_URL = f"{SITE}/auth/reset-password"
+
 
 def _token_response(client, auth_response) -> TokenResponse:
     """Build the login/refresh response. `client` is signed in as the user."""
@@ -42,6 +48,11 @@ def _auth_failure(e: AuthError) -> HTTPException:
         return HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Authentication service unavailable"
         )
+    if getattr(e, "code", None) == "over_email_send_rate_limit":
+        return HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many emails were sent from CiteKit. Try again in an hour.",
+        )
     return HTTPException(code, e.message)
 
 
@@ -55,7 +66,10 @@ def signup(user_data: UserSignUp):
         auth_response = new_client().auth.sign_up({
             "email": user_data.email,
             "password": user_data.password,
-            "options": {"data": {"name": user_data.name}},
+            "options": {
+                "data": {"name": user_data.name},
+                "email_redirect_to": CONFIRMED_URL,
+            },
         })
     except AuthError as e:
         if e.code in ("user_already_exists", "email_exists"):
@@ -145,7 +159,7 @@ def reset_password(data: EmailRequest):
     try:
         new_client().auth.reset_password_for_email(
             data.email,
-            options={"redirect_to": f"{settings.frontend_url.rstrip('/')}/auth/reset-password"},
+            options={"redirect_to": RESET_URL},
         )
     except AuthError as e:
         raise _auth_failure(e)
@@ -195,7 +209,11 @@ def update_password(
 def resend_confirmation(data: EmailRequest):
     """Resend email confirmation link."""
     try:
-        new_client().auth.resend({"type": "signup", "email": data.email})
+        new_client().auth.resend({
+            "type": "signup",
+            "email": data.email,
+            "options": {"email_redirect_to": CONFIRMED_URL},
+        })
     except AuthError as e:
         raise _auth_failure(e)
     return MessageResponse(

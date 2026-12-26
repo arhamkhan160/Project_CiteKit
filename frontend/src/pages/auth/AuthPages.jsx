@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { authAPI, errorMessage } from "@/api";
 import { ErrorNote } from "@/components/error-note";
@@ -86,6 +86,19 @@ const passwordRules = {
 export function LoginPage() {
 	const { login } = useAuth();
 	const { state } = useLocation();
+	// Set when opened from the emailed confirmation link
+	const [link] = useState(
+		() => new URLSearchParams(window.location.hash.slice(1)),
+	);
+	useEffect(() => {
+		// The link carries a session, which should not stay in the address
+		if (window.location.hash)
+			window.history.replaceState(
+				window.history.state,
+				"",
+				window.location.pathname,
+			);
+	}, []);
 	return (
 		<AuthPage
 			title="Log in to CiteKit"
@@ -98,6 +111,15 @@ export function LoginPage() {
 				</>
 			}
 		>
+			{link.has("access_token") && (
+				<p role="status" className="mb-4 text-sm font-semibold">
+					Your email is confirmed. Log in to start.
+				</p>
+			)}
+			<ErrorNote className="mb-4">
+				{link.has("error") &&
+					"This link was already used or has expired. Try logging in."}
+			</ErrorNote>
 			<AuthForm
 				action="Log in"
 				busyLabel="Logging in"
@@ -183,6 +205,7 @@ export function SignupPage() {
 
 function SendAgain({ send }) {
 	const [state, setState] = useState("idle");
+	const [error, setError] = useState("");
 	return (
 		<>
 			<Button
@@ -191,19 +214,21 @@ function SendAgain({ send }) {
 				disabled={state === "busy" || state === "sent"}
 				onClick={async () => {
 					setState("busy");
+					setError("");
 					try {
 						await send();
 						setState("sent");
-					} catch {
+					} catch (err) {
 						setState("failed");
+						setError(
+							errorMessage(err, "Could not send it. Wait a minute and try again."),
+						);
 					}
 				}}
 			>
 				{state === "sent" ? "Link sent" : "Send the link again"}
 			</Button>
-			<ErrorNote className="mt-3">
-				{state === "failed" && "Could not send it. Wait a minute and try again."}
-			</ErrorNote>
+			<ErrorNote className="mt-3">{error}</ErrorNote>
 		</>
 	);
 }

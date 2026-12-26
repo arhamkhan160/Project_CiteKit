@@ -1,9 +1,13 @@
 import re
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.services.doi import normalize_doi
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from datetime import datetime
+
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
 class ReferenceBase(BaseModel):
@@ -33,12 +37,13 @@ class ProjectBase(BaseModel):
     title: str
     description: Optional[str] = None
 
-class ProjectCreate(ProjectBase):
-    pass  # user_id comes from JWT
+class ProjectCreate(BaseModel):
+    title: Title  # user_id comes from JWT
+    description: Optional[Notes] = None
 
 class ProjectUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: Optional[Title] = None
+    description: Optional[Notes] = None
 
 class ProjectResponse(ProjectBase):
     project_id: str

@@ -4,8 +4,10 @@ import {
 	SidebarProvider,
 	SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { useTitle } from "@/hooks/use-title";
 
 export function AppShell({ title, actions, sidebar, children }) {
+	useTitle(title);
 	return (
 		<SidebarProvider className="h-svh" style={{ "--sidebar-width": "15rem" }}>
 			<AppSidebar {...sidebar} />

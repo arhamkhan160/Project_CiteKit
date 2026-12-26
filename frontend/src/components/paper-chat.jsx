@@ -76,7 +76,7 @@ export default function PaperChat({ doi }) {
 					value={question}
 					onChange={(e) => setQuestion(e.target.value)}
 					maxLength={1000}
-					disabled={loading}
+					readOnly={loading}
 					placeholder="How many people took part?"
 				/>
 				<Button
@@ -88,9 +88,11 @@ export default function PaperChat({ doi }) {
 					{loading ? <Loader2 className="animate-spin" /> : <ArrowUp />}
 				</Button>
 			</form>
-			{loading && turns.length === 0 && (
+			{loading && (
 				<p role="status" className="text-sm text-muted-foreground">
-					Reading the paper. The first question can take up to a minute.
+					{turns.length === 0
+						? "Reading the paper. The first question can take up to a minute."
+						: "Looking for the answer."}
 				</p>
 			)}
 			<ErrorNote>{error}</ErrorNote>

@@ -3,37 +3,41 @@
 @import "@fontsource-variable/schibsted-grotesk";
 
 @custom-variant dark (&:is(.dark *));
+/* Text beside the 3D stage instead of above it; CitationScene uses the same query */
+@custom-variant beside (@media (min-width: 48rem) and (min-aspect-ratio: 1));
 
-/* Ink on paper. Yellow is highlighter ink: it marks quoted evidence and the
-   paper in focus, and is never used as text. */
+/* Black and yellow lead, greys support. Yellow marks evidence and the main
+   action; text on it is always ink. */
 :root {
-	--background: #f3f3f2;
-	--foreground: #161616;
-	--card: #ffffff;
-	--card-foreground: #161616;
-	--popover: #ffffff;
-	--popover-foreground: #161616;
-	--primary: #161616;
-	--primary-foreground: #ffffff;
-	--secondary: #e8e8e6;
-	--secondary-foreground: #161616;
-	--muted: #ebebe9;
-	--muted-foreground: #5a5a58;
-	--accent: #e8e8e6;
-	--accent-foreground: #161616;
-	--destructive: #161616;
-	--border: #dadad7;
-	--input: #a3a39f;
-	--ring: #161616;
+	color-scheme: dark;
+	--background: #0c0c0c;
+	--foreground: #f1f1ee;
+	--card: #171717;
+	--card-foreground: #f1f1ee;
+	--popover: #1e1e1e;
+	--popover-foreground: #f1f1ee;
+	--primary: #ffdf2b;
+	--primary-foreground: #0c0c0c;
+	--secondary: #232323;
+	--secondary-foreground: #f1f1ee;
+	--muted: #1e1e1e;
+	--muted-foreground: #a3a39f;
+	--accent: #2a2a2a;
+	--accent-foreground: #f1f1ee;
+	--destructive: #f1f1ee;
+	--border: #2e2e2e;
+	--input: #6b6b68;
+	--ring: #ffdf2b;
 	--mark: #ffdf2b;
-	--sidebar: #f3f3f2;
-	--sidebar-foreground: #161616;
-	--sidebar-primary: #161616;
-	--sidebar-primary-foreground: #ffffff;
-	--sidebar-accent: #e3e3e0;
-	--sidebar-accent-foreground: #161616;
-	--sidebar-border: #dadad7;
-	--sidebar-ring: #161616;
+	--ink: #0c0c0c;
+	--sidebar: #0c0c0c;
+	--sidebar-foreground: #f1f1ee;
+	--sidebar-primary: #ffdf2b;
+	--sidebar-primary-foreground: #0c0c0c;
+	--sidebar-accent: #232323;
+	--sidebar-accent-foreground: #f1f1ee;
+	--sidebar-border: #2e2e2e;
+	--sidebar-ring: #ffdf2b;
 	--radius: 0.5rem;
 }
 
@@ -57,6 +61,7 @@
 	--color-input: var(--input);
 	--color-ring: var(--ring);
 	--color-mark: var(--mark);
+	--color-ink: var(--ink);
 	--color-sidebar: var(--sidebar);
 	--color-sidebar-foreground: var(--sidebar-foreground);
 	--color-sidebar-primary: var(--sidebar-primary);
@@ -88,11 +93,12 @@
 		@apply border-border outline-ring/50;
 	}
 	html {
-		scroll-padding-top: 3.45rem;
-		scrollbar-color: #a3a39f transparent;
+		scroll-padding-top: 3.5rem;
+		scrollbar-color: #4a4a48 transparent;
 	}
 	body {
 		@apply bg-background font-sans text-foreground antialiased;
+		overflow-wrap: break-word; /* long addresses and compound words */
 	}
 	h1,
 	h2,
@@ -108,7 +114,7 @@
 	}
 	::selection {
 		background: var(--mark);
-		color: var(--foreground);
+		color: var(--ink);
 	}
 	:focus-visible {
 		outline: 2px solid var(--ring);
@@ -122,22 +128,41 @@
 }
 
 @layer components {
-	/* Highlighter stroke. `data-drawn="false"` holds it back until seen. */
+	/* A key: it stands on its darker edge and travels down when pressed */
+	.key {
+		box-shadow: 0 var(--travel, 3px) 0 var(--key-edge, #a88f00);
+		transition:
+			transform 100ms var(--ease-out),
+			box-shadow 100ms var(--ease-out),
+			background-color 150ms ease;
+	}
+	.key-quiet {
+		--key-edge: #050505;
+		box-shadow:
+			0 var(--travel, 3px) 0 var(--key-edge),
+			0 var(--travel, 3px) 0 1px var(--border);
+	}
+	.key:active,
+	.key[aria-current="step"] {
+		transform: translateY(var(--travel, 3px));
+		box-shadow: 0 0 0 var(--key-edge, #a88f00);
+	}
+	/* The landing page's scroll steps click into place */
+	.steps {
+		scroll-snap-type: y proximity;
+	}
+	.step {
+		scroll-snap-align: start;
+	}
+	/* Highlighter stroke */
 	.hl {
-		color: var(--foreground);
+		color: var(--ink);
 		background: linear-gradient(var(--mark) 0 0) 0 60% / 100% 86% no-repeat;
 		padding-inline: 0.1em;
 		margin-inline: -0.06em;
 		border-radius: 0.1em;
 	}
 	@media (prefers-reduced-motion: no-preference) {
-		.hl {
-			transition: background-size 700ms var(--ease-in-out);
-			transition-delay: var(--hl-delay, 0ms);
-		}
-		.hl[data-drawn="false"] {
-			background-size: 0% 86%;
-		}
 		.hl-enter {
 			animation: hl-draw 800ms var(--ease-in-out) 350ms backwards;
 		}
@@ -145,6 +170,22 @@
 			animation: enter-up 500ms var(--ease-out) backwards;
 			animation-delay: var(--enter-delay, 0ms);
 		}
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	details {
+		interpolate-size: allow-keywords;
+	}
+	details::details-content {
+		height: 0;
+		overflow: clip;
+		transition:
+			height 220ms var(--ease-out),
+			content-visibility 220ms allow-discrete;
+	}
+	details[open]::details-content {
+		height: auto;
 	}
 }
 

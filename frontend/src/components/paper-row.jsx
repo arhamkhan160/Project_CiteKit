@@ -1,4 +1,4 @@
-import { shortAuthors } from "@/lib/utils";
+import { shortAuthors, timesCited } from "@/lib/utils";
 
 // One search result. `actions` sit under the text; the landing page has none.
 export function PaperRow({ paper, onOpen, actions }) {
@@ -6,19 +6,19 @@ export function PaperRow({ paper, onOpen, actions }) {
 	const facts = [
 		paper.author && shortAuthors(paper.author),
 		paper.year,
-		cited != null && `cited ${cited.toLocaleString("en")} times`,
+		cited != null && timesCited(cited),
 	].filter(Boolean);
 	const title = paper.title || "Untitled";
 
 	return (
-		<li className="flex gap-4 px-4 py-3.5">
+		<li className="flex gap-3 sm:gap-4 px-4 py-3.5">
 			<div className="min-w-0 flex-1 space-y-1">
 				<h3 className="text-[0.9375rem] leading-snug font-semibold text-pretty">
 					{onOpen ? (
 						<button
 							type="button"
 							onClick={() => onOpen(paper)}
-							className="text-left decoration-1 underline-offset-4 hover:underline"
+							className="text-left wrap-anywhere decoration-1 underline-offset-4 hover:underline"
 						>
 							{title}
 						</button>

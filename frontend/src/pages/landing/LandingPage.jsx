@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowRight, Github, Plus } from "lucide-react";
 import { Logo } from "@/components/logo";
@@ -7,6 +7,7 @@ import { PaperRow } from "@/components/paper-row";
 import { ReviewText } from "@/components/project-review";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
+import { useTitle } from "@/hooks/use-title";
 import { cn } from "@/lib/utils";
 // Real output of the app: one search, one question and one review. Only
 // shortened: two of the review's six statements are left out
@@ -17,16 +18,9 @@ const CitationScene = lazy(() => import("./CitationScene"));
 const wrap = "mx-auto w-full max-w-7xl px-5 md:px-8";
 const heading =
 	"text-3xl leading-[1.08] font-bold tracking-[-0.025em] md:text-[2.75rem]";
-const lead = "max-w-[46ch] text-base leading-relaxed text-muted-foreground";
-const frame = "rounded-xl border bg-card";
+const lead = "max-w-[42ch] text-base leading-relaxed text-pretty text-muted-foreground";
 
 const REPO = "https://github.com/Muhtasim-Zawad/Project_CiteKit";
-const NAV = [
-	["#search", "Search"],
-	["#ask", "Ask a paper"],
-	["#review", "Review"],
-	["#questions", "Questions"],
-];
 
 function StartButton({ className, variant, children = "Create an account" }) {
 	const { user } = useAuth();
@@ -42,19 +36,12 @@ function StartButton({ className, variant, children = "Create an account" }) {
 function Header() {
 	const { user } = useAuth();
 	return (
-		<header className="sticky top-0 z-20 border-b bg-background">
+		<header className="sticky top-0 z-20 bg-background">
 			<div className={cn(wrap, "flex h-14 items-center gap-8")}>
 				<Link to="/" aria-label="CiteKit home" className="flex h-11 items-center">
 					<Logo />
 				</Link>
-				<nav aria-label="Page" className="hidden gap-1 md:flex">
-					{NAV.map(([href, label]) => (
-						<Button key={href} asChild variant="ghost" className="px-3 font-medium">
-							<a href={href}>{label}</a>
-						</Button>
-					))}
-				</nav>
-				<div className="ml-auto flex gap-1">
+				<div className="ml-auto flex items-center gap-2">
 					{user ? (
 						<Button asChild className="h-10">
 							<Link to="/dashboard">Open projects</Link>
@@ -75,214 +62,181 @@ function Header() {
 	);
 }
 
-function Hero() {
+const STEPS = [
+	{ id: "network", key: "Network" },
+	{
+		id: "search",
+		key: "Search",
+		title: "Ranked papers, each with a reason",
+		text: `One question became ${demo.terms.length} searches. In ${demo.seconds} seconds, every paper had a score from 0 to 100.`,
+		detail: (
+			<>
+				<p>{demo.question}</p>
+				<ol>
+					{demo.results.map((paper) => (
+						<PaperRow key={paper.doi} paper={paper} />
+					))}
+				</ol>
+			</>
+		),
+	},
+	{
+		id: "ask",
+		key: "Ask",
+		title: "Answers with the page number",
+		text: "CiteKit reads the open-access PDF and quotes the lines it used. A quote that is not in the paper is dropped.",
+		detail: <PaperAnswer turn={demo.answer} />,
+	},
+	{
+		id: "review",
+		key: "Review",
+		title: "A review draft from your saved papers",
+		text: "Each statement is numbered to its papers, and a second AI pass removes what the abstracts do not support. Export the list as BibTeX.",
+		detail: <ReviewText review={demo.review} />,
+	},
+];
+
+function Intro() {
 	return (
-		<section className="relative flex min-h-[calc(100svh-3.5rem)] flex-col overflow-hidden">
-			<div className={cn(wrap, "relative z-10 pt-10 md:pt-14")}>
-				<h1 className="enter max-w-[15ch] text-[2.6rem] leading-[1.02] font-extrabold tracking-[-0.035em] md:text-7xl">
-					Literature search that{" "}
-					<span className="hl hl-enter">quotes its sources</span>
-				</h1>
-				<p
-					className="enter mt-5 max-w-[50ch] text-base leading-relaxed md:text-lg"
-					style={{ "--enter-delay": "60ms" }}
-				>
-					For students and researchers. Ask a question, get papers ranked by
-					relevance, then question any paper. Quotes are matched against its
-					text before you see them.
-				</p>
-				<div
-					className="enter mt-6 flex flex-wrap gap-2"
-					style={{ "--enter-delay": "110ms" }}
-				>
-					<StartButton />
-					<Button asChild size="lg" variant="outline">
-						<a href="#search">
-							See a real search <ArrowDown />
-						</a>
-					</Button>
-				</div>
-			</div>
-			<div
-				role="img"
-				aria-label="Index cards for the 39 papers cited by “Attention Is All You Need”, filed by year from 1993 to 2017, with lines for the citations between them"
-				className="relative min-h-72 flex-1 md:absolute md:inset-x-0 md:bottom-0 md:h-[74%]"
+		<>
+			<h1 className="enter max-w-[15ch] text-[2.5rem] max-[359px]:text-[2.1rem] leading-[1.02] font-extrabold tracking-[-0.035em] md:text-7xl">
+				Literature search that{" "}
+				<span className="hl hl-enter">quotes its sources</span>
+			</h1>
+			<p
+				className="enter mt-5 max-w-[42ch] text-base leading-relaxed text-pretty text-muted-foreground md:text-lg"
+				style={{ "--enter-delay": "60ms" }}
 			>
-				<Suspense>
-					<CitationScene />
-				</Suspense>
+				For students and researchers. Ask a question, get ranked papers, then
+				question any of them.
+			</p>
+			<div
+				className="enter mt-6 flex flex-wrap gap-3"
+				style={{ "--enter-delay": "110ms" }}
+			>
+				<StartButton />
+				<Button asChild size="lg" variant="outline">
+					<a href="#search">
+						See how <ArrowDown />
+					</a>
+				</Button>
 			</div>
-		</section>
+		</>
 	);
 }
 
-function Section({ id, className, children }) {
-	return (
-		<section id={id} className={cn("border-t py-16 md:py-24", className)}>
-			<div className={wrap}>{children}</div>
-		</section>
+// Four scroll steps over one pinned 3D stage. Without WebGL, or on
+// a very short screen, the same steps are plain sections that show their content as text.
+function Story() {
+	const track = useRef(null);
+	const control = useRef(null);
+	const [step, setStep] = useState(0);
+	const [flat, setFlat] = useState(
+		() => matchMedia("(max-height: 540px)").matches, // a phone on its side
 	);
-}
+	const fail = useCallback(() => setFlat(true), []);
 
-function SearchSection() {
-	return (
-		<Section id="search">
-			<div className="grid gap-10 *:min-w-0 lg:grid-cols-[4fr_7fr] lg:gap-16">
-				<div className="space-y-5 lg:sticky lg:top-24 lg:self-start">
-					<h2 className={heading}>Ranked papers, each with a reason</h2>
-					<p className={lead}>
-						This search ran on {demo.date} and took {demo.seconds} seconds.
-						CiteKit turned one question into {demo.terms.length} searches, then
-						scored every paper from 0 to 100.
-					</p>
-					<ul className="space-y-1.5 text-sm">
-						{demo.terms.map((term) => (
-							<li key={term} className="flex gap-2">
-								<Plus
-									className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-									aria-hidden="true"
-								/>
-								{term}
-							</li>
-						))}
-					</ul>
-				</div>
-				<div className={frame}>
-					<p className="border-b px-4 py-3.5 text-lg leading-snug font-bold">
-						{demo.question}
-					</p>
-					<ol className="divide-y">
-						{demo.results.map((paper) => (
-							<PaperRow key={paper.doi} paper={paper} />
-						))}
-					</ol>
-				</div>
-			</div>
-		</Section>
-	);
-}
-
-// Grey bars stand for the rest of the page's text
-function Bars({ widths }) {
-	return widths.map((width, i) => (
-		<div
-			key={i}
-			className="h-2 rounded-[1px] bg-secondary"
-			style={{ width: `${width}%` }}
-		/>
-	));
-}
-
-// Page 7 of the paper. The quotes get highlighted when it comes into view.
-function PaperPage() {
-	const ref = useRef(null);
-	const [drawn, setDrawn] = useState(false);
-
+	// The page loads after the browser has looked for the link's target
 	useEffect(() => {
-		const observer = new IntersectionObserver(
-			([entry]) => {
-				if (!entry.isIntersecting) return;
-				setDrawn(true);
-				observer.disconnect();
-			},
-			{ threshold: 0.45 },
-		);
-		observer.observe(ref.current);
-		return () => observer.disconnect();
+		if (location.hash)
+			document
+				.getElementById(location.hash.slice(1))
+				?.scrollIntoView({ behavior: "instant" });
 	}, []);
 
-	const [hardware, base, big] = demo.answer.quotes.map(({ quote }, i) => (
-		<span
-			key={quote}
-			className="hl text-[0.9375rem] leading-relaxed"
-			data-drawn={drawn}
-			style={{ "--hl-delay": `${i * 350}ms` }}
-		>
-			{quote}
-		</span>
-	));
+	useEffect(() => {
+		if (flat) return;
+		let current = 0;
+		const read = () => {
+			const { top, height } = track.current.getBoundingClientRect();
+			const last = STEPS.length - 1;
+			const at = Math.min(
+				Math.max(((56 - top) / height) * STEPS.length, 0),
+				last,
+			);
+			// The next step clicks in just past halfway, and holds a little on the way back
+			if (Math.abs(at - current) > 0.54) current = Math.round(at);
+			setStep(current);
+			control.current?.(current, at - current);
+		};
+		const root = document.documentElement;
+		root.classList.add("steps");
+		read();
+		addEventListener("scroll", read, { passive: true });
+		addEventListener("resize", read);
+		return () => {
+			root.classList.remove("steps");
+			removeEventListener("scroll", read);
+			removeEventListener("resize", read);
+		};
+	}, [flat]);
 
 	return (
-		<div
-			ref={ref}
-			className="mx-auto flex w-full max-w-lg flex-col gap-3 border bg-card px-7 py-9 shadow-[0_18px_40px_-24px_rgb(0_0_0/0.35)] md:px-11"
-		>
-			<p className="mb-3 text-center text-sm font-bold">
-				Attention Is All You Need
-			</p>
-			<Bars widths={[100, 97, 100, 62]} />
-			<p className="mt-3 text-sm font-bold">5.2 Hardware and Schedule</p>
-			<p>{hardware}</p>
-			<Bars widths={[100, 94]} />
-			<p>{base}</p>
-			<Bars widths={[98, 71]} />
-			<p>{big}</p>
-			<div className="h-3" />
-			<Bars widths={[34, 100, 96, 100, 88, 100, 47]} />
-			<p className="mt-4 text-center text-sm text-muted-foreground tabular-nums">
-				7
-			</p>
-		</div>
-	);
-}
-
-function AskSection() {
-	return (
-		<Section id="ask" className="bg-secondary">
-			<div className="grid items-center gap-10 *:min-w-0 lg:grid-cols-2 lg:gap-16">
-				<PaperPage />
-				<div className="space-y-6 max-lg:order-first">
-					<h2 className={heading}>Answers with the page number</h2>
-					<p className={lead}>
-						CiteKit reads the open-access PDF and quotes the lines it used. A
-						quote that is not in the paper is dropped, and an answer left
-						without one carries a warning.
-					</p>
-					<div className={cn(frame, "p-5")}>
-						<PaperAnswer turn={demo.answer} />
+		<div ref={track} className="relative">
+			{!flat && (
+				<div className="absolute inset-0">
+					<div className="sticky top-14 h-[calc(100svh-3.5rem)] overflow-hidden">
+						<div aria-hidden="true" className="absolute inset-0">
+							<Suspense>
+								<CitationScene control={control} onFail={fail} />
+							</Suspense>
+						</div>
+						<nav
+							aria-label="Steps"
+							className="absolute inset-x-0 bottom-5 z-20 mx-auto flex w-fit gap-1.5 rounded-lg border bg-background p-1.5 pb-2.5"
+						>
+							{STEPS.map(({ id, key }, i) => (
+								<a
+									key={id}
+									href={`#${id}`}
+									aria-current={i === step ? "step" : undefined}
+									className="key key-quiet flex h-11 min-w-16 items-center justify-center rounded-md bg-secondary px-3 text-sm font-semibold hover:bg-[#333] aria-[current=step]:bg-mark aria-[current=step]:text-ink md:h-9"
+								>
+									{key}
+								</a>
+							))}
+						</nav>
 					</div>
 				</div>
-			</div>
-		</Section>
-	);
-}
-
-// From the export of the same papers, without the author and ISSN lines
-const BIBTEX = `@article{Lam_2021,
-  title={Sleep-Dependent Memory in Older
-    People With and Without MCI: The
-    Relevance of Sleep Microarchitecture,
-    OSA, Hippocampal Subfields, and
-    Episodic Memory},
-  journal={Cerebral Cortex},
-  volume={31}, number={6},
-  DOI={10.1093/cercor/bhaa406},
-  year={2021}
-}`;
-
-function ReviewSection() {
-	return (
-		<Section id="review">
-			<div className="grid gap-10 *:min-w-0 lg:grid-cols-[7fr_4fr] lg:gap-16">
-				<div className={cn(frame, "p-5 md:p-7 max-lg:order-last")}>
-					<ReviewText review={demo.review} />
-				</div>
-				<div className="space-y-5">
-					<h2 className={heading}>A review draft from your saved papers</h2>
-					<p className={lead}>
-						Findings, disagreements, methods and open questions, each statement
-						numbered to its papers. A second AI pass removes what the abstracts
-						do not support.
-					</p>
-					<p className={lead}>
-						Take the list with you as BibTeX for LaTeX, Zotero or Mendeley.
-					</p>
-					<pre className={cn(frame, "overflow-x-auto p-4 font-mono text-xs leading-relaxed")}>
-						{BIBTEX}
-					</pre>
-				</div>
-			</div>
-		</Section>
+			)}
+			{STEPS.map(({ id, title, text, detail }, i) => (
+				<section
+					key={id}
+					id={id}
+					className={cn(
+						"pointer-events-none relative z-10",
+						flat ? "py-14" : "step h-[calc(100svh-3.5rem)] overflow-hidden",
+					)}
+				>
+					<div
+						className={cn(
+							wrap,
+							"transition-opacity duration-200",
+							!flat && i !== step && "opacity-0",
+							!flat && "h-full pt-8 md:pt-12",
+							!flat && title &&
+								"beside:flex beside:flex-col beside:justify-center beside:pt-0 beside:pb-20",
+						)}
+					>
+						<div className="pointer-events-auto w-fit max-w-full">
+							{title ? (
+								<div className="space-y-4 beside:max-w-[min(24rem,34vw)]">
+									<h2 className={heading}>{title}</h2>
+									<p className={lead}>{text}</p>
+								</div>
+							) : (
+								<Intro />
+							)}
+						</div>
+						{detail && (
+							<div className={flat ? "mt-8 max-w-3xl rounded-xl border bg-card p-5" : "sr-only"}>
+								{detail}
+							</div>
+						)}
+					</div>
+				</section>
+			))}
+		</div>
 	);
 }
 
@@ -307,8 +261,8 @@ const QUESTIONS = [
 
 function Questions() {
 	return (
-		<Section id="questions">
-			<div className="grid gap-8 lg:grid-cols-[4fr_7fr] lg:gap-16">
+		<section id="questions" className="relative border-t bg-background py-16 md:py-20">
+			<div className={cn(wrap, "grid gap-8 lg:grid-cols-[4fr_7fr] lg:gap-16")}>
 				<h2 className={heading}>Sources, limits and cost</h2>
 				<div className="divide-y border-y">
 					{QUESTIONS.map(([question, answer]) => (
@@ -327,27 +281,27 @@ function Questions() {
 					))}
 				</div>
 			</div>
-		</Section>
+		</section>
 	);
 }
 
 function Close() {
 	return (
-		<footer className="bg-foreground text-background">
-			<div className={cn(wrap, "flex flex-col gap-24 pt-20 pb-8 md:pt-28")}>
+		<footer className="border-t">
+			<div className={cn(wrap, "flex flex-col gap-14 pt-16 pb-6 md:pt-20")}>
 				<div className="flex flex-col items-start gap-8 md:flex-row md:items-end md:justify-between">
 					<h2 className="max-w-[16ch] text-4xl leading-[1.05] font-bold tracking-[-0.03em] md:text-6xl">
 						Your next search, with <span className="hl">evidence</span>
 					</h2>
-					<StartButton className="bg-mark text-foreground hover:bg-background" />
+					<StartButton />
 				</div>
-				<div className="flex flex-wrap items-center justify-between gap-4 border-t border-background/25 pt-6 text-sm">
+				<div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4 text-sm text-muted-foreground">
 					<p>CiteKit</p>
 					<a
 						href={REPO}
 						target="_blank"
 						rel="noreferrer"
-						className="inline-flex min-h-11 items-center gap-2 underline-offset-4 outline-background hover:underline"
+						className="inline-flex min-h-11 items-center gap-2 underline-offset-4 hover:text-foreground hover:underline"
 					>
 						<Github className="size-4" /> Source code on GitHub
 					</a>
@@ -358,6 +312,7 @@ function Close() {
 }
 
 export default function LandingPage() {
+	useTitle();
 	return (
 		<>
 			<a
@@ -368,10 +323,7 @@ export default function LandingPage() {
 			</a>
 			<Header />
 			<main id="main">
-				<Hero />
-				<SearchSection />
-				<AskSection />
-				<ReviewSection />
+				<Story />
 				<Questions />
 			</main>
 			<Close />

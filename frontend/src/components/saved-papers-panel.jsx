@@ -58,7 +58,11 @@ export default function SavedPapersPanel({
 					<ExportButton projectId={projectId} onError={setError} />
 				)}
 				{papers.length > 1 && (
-					<ProjectReview projectId={projectId} onError={setError} />
+					<ProjectReview
+						projectId={projectId}
+						papers={papers}
+						onError={setError}
+					/>
 				)}
 				<ErrorNote className="w-full">{error}</ErrorNote>
 			</div>

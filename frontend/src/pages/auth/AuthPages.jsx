@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { authAPI, errorMessage } from "@/api";
 import { ErrorNote } from "@/components/error-note";
 import { Logo } from "@/components/logo";
@@ -7,10 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/context/AuthContext";
+import { useTitle } from "@/hooks/use-title";
 
 const textLink = "font-semibold underline underline-offset-4";
 
 function AuthPage({ title, children, footer }) {
+	useTitle(title);
 	return (
 		<main className="flex min-h-svh flex-col items-center justify-center gap-6 px-4 py-10">
 			<Link to="/" aria-label="CiteKit home" className="py-2">
@@ -74,14 +76,14 @@ const passwordRules = {
 
 export function LoginPage() {
 	const { login } = useAuth();
-	const navigate = useNavigate();
+	const { state } = useLocation();
 	return (
 		<AuthPage
 			title="Log in to CiteKit"
 			footer={
 				<>
 					New here?{" "}
-					<Link to="/auth/signup" className={textLink}>
+					<Link to="/auth/signup" state={state} className={textLink}>
 						Create an account
 					</Link>
 				</>
@@ -91,10 +93,7 @@ export function LoginPage() {
 				action="Log in"
 				busyLabel="Logging in"
 				fallback="Could not log in. Try again."
-				onSubmit={async ({ email, password }) => {
-					await login(email, password);
-					navigate("/dashboard");
-				}}
+				onSubmit={({ email, password }) => login(email, password)}
 			>
 				<Field label="Email" name="email" type="email" autoComplete="email" />
 				<Field
@@ -118,7 +117,7 @@ export function LoginPage() {
 
 export function SignupPage() {
 	const { signup } = useAuth();
-	const navigate = useNavigate();
+	const { state } = useLocation();
 	const [unconfirmed, setUnconfirmed] = useState(null);
 
 	if (unconfirmed) {
@@ -145,7 +144,7 @@ export function SignupPage() {
 			footer={
 				<>
 					Have an account?{" "}
-					<Link to="/auth/login" className={textLink}>
+					<Link to="/auth/login" state={state} className={textLink}>
 						Log in
 					</Link>
 				</>
@@ -157,8 +156,8 @@ export function SignupPage() {
 				fallback="Could not create the account. Try again."
 				onSubmit={async ({ name, email, password }) => {
 					if (!name.trim()) throw new Error("Enter your name.");
-					if (await signup(email, password, name.trim())) navigate("/dashboard");
-					else setUnconfirmed(email);
+					if (!(await signup(email, password, name.trim())))
+						setUnconfirmed(email);
 				}}
 			>
 				<Field label="Name" name="name" autoComplete="name" maxLength={100} />
@@ -228,6 +227,16 @@ export function ForgotPasswordPage() {
 					<Field label="Email" name="email" type="email" autoComplete="email" />
 				</AuthForm>
 			)}
+		</AuthPage>
+	);
+}
+
+export function NotFoundPage() {
+	return (
+		<AuthPage title="This page does not exist">
+			<Button asChild className="h-10 w-full">
+				<Link to="/">Go to CiteKit</Link>
+			</Button>
 		</AuthPage>
 	);
 }

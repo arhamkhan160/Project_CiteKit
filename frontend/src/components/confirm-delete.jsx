@@ -12,8 +12,11 @@ import {
 } from "@/components/ui/dialog";
 
 // Open while `item` is set. `onConfirm` deletes it.
-export function ConfirmDelete({ item, kind, warning, onConfirm, onClose }) {
+export function ConfirmDelete({ item: current, kind, warning, onConfirm, onClose }) {
 	const [busy, setBusy] = useState(false);
+	// The last item stays on screen while the dialog fades out
+	const [item, setItem] = useState(current);
+	if (current && current !== item) setItem(current);
 	const [error, setError] = useState("");
 
 	const close = () => {
@@ -35,7 +38,7 @@ export function ConfirmDelete({ item, kind, warning, onConfirm, onClose }) {
 	};
 
 	return (
-		<Dialog open={!!item} onOpenChange={(open) => !open && close()}>
+		<Dialog open={!!current} onOpenChange={(open) => !open && close()}>
 			<DialogContent className="sm:max-w-sm">
 				<DialogHeader>
 					<DialogTitle>Delete this {kind}?</DialogTitle>

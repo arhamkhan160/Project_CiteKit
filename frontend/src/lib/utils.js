@@ -5,6 +5,9 @@ export function cn(...inputs) {
   return twMerge(clsx(inputs));
 }
 
+export const timesCited = (count) =>
+	`cited ${count.toLocaleString("en")} ${count === 1 ? "time" : "times"}`;
+
 // "A One, B Two, C Three" becomes "A One and 2 others"
 export function shortAuthors(author) {
 	const names = author.split(", ");

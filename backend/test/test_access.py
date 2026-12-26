@@ -45,6 +45,7 @@ def test_other_users_get_404_and_change_nothing(as_user, db, method, url, body):
     ("POST", "/research/", {"query": "q"}),
     ("POST", "/research/cross-ref", {"doi": "10.1/x"}),
     ("GET", "/research-network/by-doi?doi=10.1/x", None),
+    ("POST", "/research-network/network", {"paper_ids": ["a"]}),
     ("GET", "/users/me", None),
     ("DELETE", "/users/me", None),
     ("POST", "/auth/logout", None),

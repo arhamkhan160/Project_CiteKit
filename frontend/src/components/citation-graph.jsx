@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, RotateCw } from "lucide-react";
 import ForceGraph2D from "react-force-graph-2d";
 import api, { errorMessage } from "@/api";
 import { ErrorNote } from "@/components/error-note";
@@ -7,9 +8,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 const MAX_NODES = 50;
-const INK = "#161616";
+const INK = "#f1f1ee";
 
-function buildGraph(paper, view) {
+// The opened paper, the papers it links to, and the network around each of them
+function buildGraph(paper, view, around) {
 	const nodes = [
 		{ ...paper, id: paper.paper_id, isMain: true, fx: 0, fy: 0, references: null, citations: null },
 	];
@@ -19,19 +21,29 @@ function buildGraph(paper, view) {
 		seen.add(item.paper_id);
 		nodes.push({ ...item, id: item.paper_id });
 	}
-	return {
-		nodes,
-		links: nodes
-			.slice(1)
-			.map((node) => ({ source: paper.paper_id, target: node.id })),
-	};
+	const links = nodes
+		.slice(1)
+		.map((node) => ({ source: paper.paper_id, target: node.id, isTrunk: true }));
+	const direct = nodes.length - 1;
+	for (const item of around?.papers ?? []) {
+		if (seen.has(item.paper_id)) continue;
+		seen.add(item.paper_id);
+		nodes.push({ ...item, id: item.paper_id, isOuter: true });
+	}
+	for (const [source, target] of around?.links ?? []) {
+		if (seen.has(source) && seen.has(target) && target !== paper.paper_id)
+			links.push({ source, target });
+	}
+	return { nodes, links, direct };
 }
 
 // The papers this one cites, or that cite it. Click a dot to read about it.
 export default function CitationGraph({ doi, pickedId, onPick }) {
 	const [view, setView] = useState("references");
 	const [paper, setPaper] = useState(null);
+	const [around, setAround] = useState({}); // by view
 	const [error, setError] = useState("");
+	const [attempt, setAttempt] = useState(0);
 	const [hovered, setHovered] = useState(null);
 	const [size, setSize] = useState(null);
 	const boxRef = useRef();
@@ -55,7 +67,9 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 			.then(({ data }) => {
 				if (!current) return;
 				if (data.success) setPaper(data);
-				else setError("Semantic Scholar has no citation data for this paper.");
+				else if (data.error === "Paper not found")
+					setError("Semantic Scholar does not list this paper.");
+				else setError("Semantic Scholar is busy. Try again in a minute.");
 			})
 			.catch((err) => {
 				if (current) setError(errorMessage(err, "Could not load the map."));
@@ -63,14 +77,40 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 		return () => {
 			current = false;
 		};
-	}, [doi]);
+	}, [doi, attempt]);
+
+	// The wider network comes from a second request; without it the map still works
+	useEffect(() => {
+		const ids = [
+			...new Set((paper?.[view] ?? []).map((item) => item.paper_id).filter(Boolean)),
+		].slice(0, MAX_NODES);
+		if (!paper || around[view]) return;
+		let current = true;
+		const done = (data) =>
+			current && setAround((all) => ({ ...all, [view]: data }));
+		if (ids.length === 0) done({});
+		else
+			api
+				.post("/research-network/network", { paper_ids: ids })
+				.then(({ data }) => done(data.success ? data : { failed: true }))
+				.catch(() => done({ failed: true }));
+		return () => {
+			current = false;
+		};
+	}, [paper, view, around]);
+
+	const graph = useMemo(
+		() => paper && buildGraph(paper, view, around[view]),
+		[paper, view, around],
+	);
 
 	useEffect(() => {
 		graphRef.current?.zoomToFit(0, 48);
 	}, [size]);
 
-	const graph = useMemo(() => paper && buildGraph(paper, view), [paper, view]);
-	const count = graph ? graph.nodes.length - 1 : 0;
+	const count = graph?.direct ?? 0;
+	const focus = hovered?.id ?? pickedId;
+	const touches = (link) => link.source.id === focus || link.target.id === focus;
 
 	return (
 		<section
@@ -88,7 +128,10 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 						size="sm"
 						aria-pressed={view === value}
 						className={cn(view === value && "bg-accent")}
-						onClick={() => setView(value)}
+						onClick={() => {
+							setHovered(null);
+							setView(value);
+						}}
 					>
 						{label}
 					</Button>
@@ -99,9 +142,20 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 				{error && (
 					<div className="p-3">
 						<ErrorNote>{error}</ErrorNote>
+						<Button
+							variant="outline"
+							size="sm"
+							className="mt-3"
+							onClick={() => {
+								setError("");
+								setAttempt(attempt + 1);
+							}}
+						>
+							<RotateCw /> Try again
+						</Button>
 					</div>
 				)}
-				{!paper && !error && (
+				{!graph && !error && (
 					<div role="status" aria-label="Loading citation map" className="p-3">
 						<Skeleton className="h-64" />
 					</div>
@@ -113,13 +167,19 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 				)}
 				{graph && count > 0 && size?.width > 0 && (
 					<ForceGraph2D
-						key={view}
-						ref={graphRef}
+						// A new graph starts over, so that it is laid out and centred at once
+						key={`${view} ${!!around[view]}`}
+						ref={(instance) => {
+							graphRef.current = instance;
+							// Networks need room between them
+							instance?.d3Force("charge").strength((node) => (node.isOuter ? -14 : -130));
+							instance?.d3Force("link").distance((link) => (link.target.isOuter ? 14 : 70));
+						}}
 						graphData={graph}
 						width={size.width}
 						height={size.height}
 						// Laid out before the first frame, so nothing jiggles
-						warmupTicks={120}
+						warmupTicks={200}
 						cooldownTicks={0}
 						onEngineStop={() => graphRef.current?.zoomToFit(0, 48)}
 						nodeLabel={() => ""}
@@ -127,8 +187,8 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 							// Divided by the zoom: dots keep their size on screen
 							const active = node === hovered || node.id === pickedId;
 							ctx.beginPath();
-							ctx.arc(node.x, node.y, (node.isMain ? 13 : 7) / zoom, 0, 2 * Math.PI);
-							ctx.fillStyle = node.isMain ? "#ffdf2b" : active ? INK : "#8d8d89";
+							ctx.arc(node.x, node.y, (node.isMain ? 12 : node.isOuter ? 2.5 : 6) / zoom, 0, 2 * Math.PI);
+							ctx.fillStyle = node.isMain ? "#ffdf2b" : active ? INK : node.isOuter ? "#7d7d79" : "#c4c4c0";
 							ctx.fill();
 							if (node.isMain || active) {
 								ctx.lineWidth = 2 / zoom;
@@ -139,17 +199,35 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 						nodePointerAreaPaint={(node, color, ctx, zoom) => {
 							ctx.fillStyle = color;
 							ctx.beginPath();
-							ctx.arc(node.x, node.y, 14 / zoom, 0, 2 * Math.PI);
+							ctx.arc(node.x, node.y, (node.isOuter ? 7 : 13) / zoom, 0, 2 * Math.PI);
 							ctx.fill();
 						}}
 						linkColor={(link) =>
-							link.target === hovered || link.target.id === pickedId
-								? INK
-								: "#cfcfcb"
+							touches(link) ? "#ffdf2b" : link.isTrunk ? "#6e6320" : "#333333"
 						}
+						linkWidth={(link) => (touches(link) ? 1.5 : 1)}
 						onNodeHover={setHovered}
 						onNodeClick={(node) => !node.isMain && onPick(node)}
 					/>
+				)}
+				{count > 0 && !around[view] && (
+					<p
+						role="status"
+						className="absolute top-1 left-4 flex items-center gap-2 text-sm text-muted-foreground"
+					>
+						<Loader2 className="size-4 animate-spin" /> Adding the papers around
+						these
+					</p>
+				)}
+				{around[view]?.failed && (
+					<Button
+						variant="outline"
+						size="sm"
+						className="absolute top-1 left-3"
+						onClick={() => setAround({ ...around, [view]: undefined })}
+					>
+						<RotateCw /> Load the wider network
+					</Button>
 				)}
 				{hovered && (
 					<div className="pointer-events-none absolute bottom-3 left-3 max-w-xs rounded-md bg-foreground px-3 py-2 text-sm text-background">
@@ -167,10 +245,13 @@ export default function CitationGraph({ doi, pickedId, onPick }) {
 			{count > 0 && (
 				<details className="border-t text-sm">
 					<summary className="px-4 py-2.5 font-semibold">
-						List of {count} papers
+						List of {count} {count === 1 ? "paper" : "papers"}
 					</summary>
+					<p className="px-4 pb-1.5 text-muted-foreground">
+						The small dots are papers that these cite.
+					</p>
 					<ul className="max-h-48 overflow-y-auto px-2 pb-2">
-						{graph.nodes.slice(1).map((node) => (
+						{graph.nodes.slice(1, count + 1).map((node) => (
 							<li key={node.id}>
 								<button
 									type="button"

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
 	ArrowLeft,
 	ChevronsUpDown,
@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { Logo } from "@/components/logo";
-import { NewProject } from "@/components/new-project";
+import { ProjectForm } from "@/components/project-form";
 import { ProfileDialog } from "@/components/profile-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,7 +39,6 @@ import { useAuth } from "@/context/AuthContext";
 
 function UserMenu() {
 	const { user, logout } = useAuth();
-	const navigate = useNavigate();
 	const [profileOpen, setProfileOpen] = useState(false);
 
 	return (
@@ -48,10 +47,12 @@ function UserMenu() {
 				<DropdownMenuTrigger asChild>
 					<SidebarMenuButton size="lg">
 						<span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-foreground text-sm font-bold text-background uppercase">
-							{(user?.name || user?.email || "?")[0]}
+							{Array.from(user?.name || user?.email || "?")[0]}
 						</span>
 						<span className="grid min-w-0 flex-1 leading-tight">
-							<span className="truncate font-semibold">{user?.name}</span>
+							<span className="truncate font-semibold">
+								{user?.name || "Account"}
+							</span>
 							<span className="truncate text-xs text-muted-foreground">
 								{user?.email}
 							</span>
@@ -67,10 +68,7 @@ function UserMenu() {
 						<UserRound /> Account
 					</DropdownMenuItem>
 					<DropdownMenuItem
-						onSelect={async () => {
-							await logout();
-							navigate("/");
-						}}
+						onSelect={logout}
 					>
 						<LogOut /> Log out
 					</DropdownMenuItem>
@@ -109,11 +107,11 @@ export function AppSidebar({
 						<Plus /> New search
 					</Button>
 				) : (
-					<NewProject>
+					<ProjectForm>
 						<Button>
 							<Plus /> New project
 						</Button>
-					</NewProject>
+					</ProjectForm>
 				)}
 			</SidebarHeader>
 

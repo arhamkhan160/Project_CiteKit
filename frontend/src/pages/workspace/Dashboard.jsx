@@ -5,7 +5,7 @@ import api, { errorMessage } from "@/api";
 import { AppShell } from "@/components/app-shell";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { ErrorNote } from "@/components/error-note";
-import { NewProject } from "@/components/new-project";
+import { ProjectForm } from "@/components/project-form";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -20,13 +20,17 @@ export default function Dashboard() {
 	const [toDelete, setToDelete] = useState(null);
 
 	const load = useCallback(async (pageNumber) => {
+		setPage(pageNumber);
 		try {
 			const { data } = await api.get("/projects/", {
 				params: { page: pageNumber },
 			});
-			setProjects((prev) => (pageNumber === 1 ? data : [...prev, ...data]));
+			// Pages shift when a project is added or deleted, so skip repeats
+			setProjects((prev) => {
+				const known = new Set(prev.map((project) => project.project_id));
+				return [...prev, ...data.filter((item) => !known.has(item.project_id))];
+			});
 			setHasMore(data.length === PAGE_SIZE);
-			setPage(pageNumber);
 			setError("");
 		} catch (err) {
 			setError(errorMessage(err, "Could not load your projects."));
@@ -65,11 +69,11 @@ export default function Dashboard() {
 								together.
 							</p>
 						</div>
-						<NewProject>
+						<ProjectForm>
 							<Button>
 								<Plus /> New project
 							</Button>
-						</NewProject>
+						</ProjectForm>
 					</div>
 				)}
 
@@ -120,7 +124,7 @@ export default function Dashboard() {
 						))}
 					</div>
 				)}
-				{!loading && hasMore && (
+				{!loading && !error && hasMore && (
 					<Button variant="outline" onClick={() => loadPage(page + 1)}>
 						Load more projects
 					</Button>
@@ -133,7 +137,10 @@ export default function Dashboard() {
 				warning="and all its searches will be removed."
 				onConfirm={async (project) => {
 					await api.delete(`/projects/${project.project_id}`);
-					await load(1);
+					setProjects((prev) =>
+						prev.filter((item) => item.project_id !== project.project_id),
+					);
+					load(page); // brings the project that moved up from the next page
 				}}
 				onClose={() => setToDelete(null)}
 			/>

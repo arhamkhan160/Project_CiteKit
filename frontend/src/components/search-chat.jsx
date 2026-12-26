@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Bookmark, BookmarkCheck, Loader2 } from "lucide-react";
+import { ArrowUp, Bookmark, BookmarkCheck, Loader2, RotateCw } from "lucide-react";
 import api, { errorMessage } from "@/api";
 import { ErrorNote } from "@/components/error-note";
 import { PaperRow } from "@/components/paper-row";
@@ -102,6 +102,8 @@ export default function SearchChat({
 	// The thread whose turns are on screen
 	const shownThread = useRef(null);
 	const latestTurn = useRef(null);
+	// Searches still running, by thread, so that one can be left and reopened
+	const running = useRef(new Map());
 
 	// Show the newest question on top, with its best match right under it
 	useEffect(() => {
@@ -122,13 +124,14 @@ export default function SearchChat({
 			.get(`/chat/${threadId}`)
 			.then(({ data }) => {
 				if (shownThread.current !== threadId) return;
-				setTurns(
-					data.map((chat) => ({
-						id: chat.id,
-						query: chat.query,
-						papers: chat.results || [],
-					})),
-				);
+				const stored = data.map((chat) => ({
+					id: chat.id,
+					query: chat.query,
+					papers: chat.results || [],
+				}));
+				const live = running.current.get(threadId);
+				setTurns(live ? [...stored, live] : stored);
+				setSearching(!!live);
 			})
 			.catch((err) => {
 				if (shownThread.current !== threadId) return;
@@ -148,6 +151,7 @@ export default function SearchChat({
 		setTurns((prev) => [...prev, { id, query }]);
 
 		const finish = (result) => {
+			running.current.delete(thread);
 			// Another thread was opened meanwhile: this one is stored by the server
 			if (shownThread.current !== thread) return;
 			setTurns((prev) =>
@@ -168,6 +172,7 @@ export default function SearchChat({
 				}
 				thread = data.thread_id;
 			}
+			running.current.set(thread, { id, query });
 			const { data } = await api.post("/chat/", { thread_id: thread, query });
 			finish({ papers: data.results || [] });
 		} catch (err) {
@@ -226,7 +231,22 @@ export default function SearchChat({
 							className="scroll-mt-4 space-y-3 last:min-h-[60svh]"
 						>
 							<h2 className="text-lg leading-snug font-bold">{turn.query}</h2>
-							{turn.error && <ErrorNote>{turn.error}</ErrorNote>}
+							{turn.error && (
+								<div className="space-y-3">
+									<ErrorNote>{turn.error}</ErrorNote>
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={searching}
+										onClick={() => {
+											setTurns((prev) => prev.filter((t) => t !== turn));
+											search(turn.query);
+										}}
+									>
+										<RotateCw /> Try again
+									</Button>
+								</div>
+							)}
 							{turn.papers && (
 								<Results
 									papers={turn.papers}
@@ -239,7 +259,7 @@ export default function SearchChat({
 								<div role="status" className="space-y-3">
 									<p className="flex items-center gap-2 text-sm text-muted-foreground">
 										<Loader2 className="size-4 animate-spin" />
-										Searching and ranking. This takes about 10 seconds.
+										Searching and ranking. This takes 10 to 20 seconds.
 									</p>
 									<Skeleton className="h-24" />
 									<Skeleton className="h-24" />
@@ -259,7 +279,7 @@ export default function SearchChat({
 						aria-label="Research question"
 						value={input}
 						rows={1}
-						maxLength={2000}
+						maxLength={1000}
 						placeholder="Ask a research question"
 						className="max-h-40 min-h-12 resize-none rounded-lg bg-card py-3 pr-14"
 						onChange={(e) => setInput(e.target.value)}

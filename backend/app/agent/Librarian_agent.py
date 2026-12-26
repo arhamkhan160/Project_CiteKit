@@ -1,4 +1,5 @@
 import logging
+import html
 import re
 import threading
 import time
@@ -45,6 +46,12 @@ class SearchUnavailable(Exception):
 
 
 # -------- OpenAlex -------- #
+
+def plain_text(title: str | None) -> str:
+    """OpenAlex titles can hold markup, such as <i>E. coli</i> or &amp;."""
+    tags = r"</?(?:i|b|u|em|strong|sub|sup|scp|tt|span|(?:jats|mml):\w+)\b[^>]*>"
+    return html.unescape(re.sub(tags, "", title or "", flags=re.IGNORECASE)).strip()
+
 
 def de_invert_abstract(inverted_index) -> str | None:
     if not inverted_index:
@@ -109,7 +116,7 @@ def search_openalex(
             for a in work.get("authorships") or []
         ]
         papers.append({
-            "title": work.get("display_name") or "Untitled",
+            "title": plain_text(work.get("display_name")) or "Untitled",
             "doi": doi,
             "year": work.get("publication_year"),
             "abstract": de_invert_abstract(work.get("abstract_inverted_index")),

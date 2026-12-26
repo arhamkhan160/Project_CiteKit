@@ -16,14 +16,19 @@ import {
 	DialogDescription,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { timesCited } from "@/lib/utils";
 
 const CitationGraph = lazy(() => import("@/components/citation-graph"));
 
 export default function PaperDetails({ paper, onClose, ...props }) {
+	// The last paper stays on screen while the dialog fades out
+	const [shown, setShown] = useState(paper);
+	if (paper && paper !== shown) setShown(paper);
+
 	return (
 		<Dialog open={!!paper} onOpenChange={(open) => !open && onClose()}>
 			<DialogContent className="flex h-[92svh] w-[96vw] max-w-6xl flex-col gap-0 overflow-y-auto p-0 sm:max-w-6xl md:flex-row md:overflow-hidden">
-				{paper && <Details key={paper.doi} opened={paper} {...props} />}
+				{shown && <Details key={shown.doi} opened={shown} {...props} />}
 			</DialogContent>
 		</Dialog>
 	);
@@ -58,6 +63,8 @@ function Details({ opened, savedDois, onSave, onRemove }) {
 				now?.paper_id === node.paper_id
 					? {
 							...summary,
+							author:
+								summary.author ?? data.authors?.map((a) => a.name).join(", "),
 							abstract: data.abstract,
 							cited: data.citations_count,
 							doi: data.doi ?? summary.doi,
@@ -84,7 +91,7 @@ function Details({ opened, savedDois, onSave, onRemove }) {
 	const facts = [
 		paper.year,
 		paper.venue,
-		paper.cited != null && `cited ${paper.cited.toLocaleString("en")} times`,
+		paper.cited != null && timesCited(paper.cited),
 	].filter(Boolean);
 
 	return (
@@ -125,7 +132,10 @@ function Details({ opened, savedDois, onSave, onRemove }) {
 						</p>
 					)}
 
-					{!picked && <PaperChat doi={opened.doi} />}
+					{/* Hidden, not removed: its answers are kept */}
+					<div hidden={!!picked}>
+						<PaperChat doi={opened.doi} />
+					</div>
 
 					<section className="space-y-1.5">
 						<h3 className="text-sm font-bold">Abstract</h3>

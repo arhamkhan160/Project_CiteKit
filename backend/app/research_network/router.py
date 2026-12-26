@@ -1,11 +1,15 @@
 from fastapi import APIRouter, Query
 from .research_network_class import (
+    NetworkRequest,
+    NetworkResponse,
     SemanticScholarPaperResponse,
     ReferenceDetailsResponse
 )
 from .research_network_agent import (
+    fetch_network,
     fetch_paper_by_doi,
     fetch_reference_details,
+    format_network,
     format_paper_response,
     format_reference_response
 )
@@ -34,6 +38,15 @@ def get_paper_by_doi(doi: str = Query(..., description="DOI of the paper, e.g. 1
         success=True,
         **formatted_data
     )
+
+
+@router.post("/network", response_model=NetworkResponse)
+def get_network(body: NetworkRequest):
+    """The citations between these papers, and the networks of papers they cite."""
+    api_result = fetch_network(body.paper_ids)
+    if not api_result["success"]:
+        return NetworkResponse(success=False, error=api_result["error"])
+    return NetworkResponse(success=True, **format_network(body.paper_ids, api_result["data"]))
 
 
 @router.get("/reference-details", response_model=ReferenceDetailsResponse)

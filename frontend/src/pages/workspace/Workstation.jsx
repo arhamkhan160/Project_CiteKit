@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Pencil } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import api, { errorMessage } from "@/api";
 import { AppShell } from "@/components/app-shell";
 import { ErrorNote } from "@/components/error-note";
 import PaperDetails from "@/components/paper-details";
+import { ProjectForm } from "@/components/project-form";
 import SavedPapersPanel from "@/components/saved-papers-panel";
 import SearchChat from "@/components/search-chat";
 import { Button } from "@/components/ui/button";
@@ -23,7 +25,11 @@ function Workspace({ projectId }) {
 	const [error, setError] = useState("");
 	const [chats, setChats] = useState([]);
 	const [chatsLoading, setChatsLoading] = useState(true);
-	const [threadId, setThreadId] = useState(null);
+	// In the address, so reload, back and bookmarks keep the open search
+	const [params, setParams] = useSearchParams();
+	const threadId = params.get("search");
+	const setThreadId = (id, options) =>
+		setParams(id ? { search: id } : {}, options);
 	const [openPaper, setOpenPaper] = useState(null);
 	const [tab, setTab] = useState("search");
 
@@ -51,6 +57,15 @@ function Workspace({ projectId }) {
 		loadChats();
 	}, [loadProject, loadChats]);
 
+	// The citation map's code is large, so fetch it before a paper is opened
+	useEffect(() => {
+		const timer = setTimeout(
+			() => import("@/components/citation-graph").catch(() => {}),
+			1500,
+		);
+		return () => clearTimeout(timer);
+	}, []);
+
 	const saved = project?.references ?? [];
 	const savedDois = new Set(saved.map((paper) => paper.doi.toLowerCase()));
 
@@ -74,7 +89,7 @@ function Workspace({ projectId }) {
 
 	const deleteChat = async (id) => {
 		await api.delete(`/threads/${id}`);
-		if (id === threadId) setThreadId(null);
+		if (id === threadId) setThreadId(null, { replace: true });
 		await loadChats();
 	};
 
@@ -83,7 +98,7 @@ function Workspace({ projectId }) {
 			projectId={projectId}
 			threadId={threadId}
 			onThreadCreated={(id) => {
-				setThreadId(id);
+				setThreadId(id, { replace: true });
 				loadChats();
 			}}
 			savedDois={savedDois}
@@ -107,7 +122,10 @@ function Workspace({ projectId }) {
 				chats,
 				loading: chatsLoading,
 				activeId: threadId,
-				onSelect: setThreadId,
+				onSelect: (id) => {
+					setThreadId(id);
+					setTab("search");
+				},
 				onNewChat: () => {
 					setThreadId(null);
 					setTab("search");
@@ -115,24 +133,33 @@ function Workspace({ projectId }) {
 				onDelete: deleteChat,
 			}}
 			actions={
-				isMobile && (
-					<div role="group" aria-label="View" className="flex gap-1">
-						{[
-							["search", "Search"],
-							["saved", `Saved (${saved.length})`],
-						].map(([value, label]) => (
-							<Button
-								key={value}
-								variant="ghost"
-								aria-pressed={tab === value}
-								className={cn("px-3", tab === value && "bg-accent")}
-								onClick={() => setTab(value)}
-							>
-								{label}
+				<>
+					{project && (
+						<ProjectForm project={project} onSaved={setProject}>
+							<Button variant="ghost" size="icon" aria-label="Edit project">
+								<Pencil />
 							</Button>
-						))}
-					</div>
-				)
+						</ProjectForm>
+					)}
+					{isMobile && (
+						<div role="group" aria-label="View" className="flex gap-1">
+							{[
+								["search", "Search"],
+								["saved", `Saved (${saved.length})`],
+							].map(([value, label]) => (
+								<Button
+									key={value}
+									variant="ghost"
+									aria-pressed={tab === value}
+									className={cn("px-3", tab === value && "bg-accent")}
+									onClick={() => setTab(value)}
+								>
+									{label}
+								</Button>
+							))}
+						</div>
+					)}
+				</>
 			}
 		>
 			{error && (

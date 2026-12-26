@@ -1,48 +1,34 @@
-import { Routes, Route } from "react-router-dom";
-
-import LandingPage from "./pages/landing/LandingPage";
-import Dashboard from "./pages/workspace/Dashboard";
-import Workstation from "./pages/workspace/Workstation";
-import LoginPage from "./components/login";
-import SignupPage from "./components/signup";
+import { lazy, Suspense } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import LandingPage from "./pages/landing/LandingPage";
+import {
+	ForgotPasswordPage,
+	LoginPage,
+	ResetPasswordPage,
+	SignupPage,
+} from "./pages/auth/AuthPages";
 
-function App() {
+const Dashboard = lazy(() => import("./pages/workspace/Dashboard"));
+const Workstation = lazy(() => import("./pages/workspace/Workstation"));
+
+const app = (page) => (
+	<ProtectedRoute>
+		<Suspense>{page}</Suspense>
+	</ProtectedRoute>
+);
+
+export default function App() {
 	return (
 		<Routes>
 			<Route path="/" element={<LandingPage />} />
-
-			{/* Auth Routes */}
 			<Route path="/auth/login" element={<LoginPage />} />
 			<Route path="/auth/signup" element={<SignupPage />} />
-
-			{/* Protected Routes */}
-			<Route
-				path="/dashboard"
-				element={
-					<ProtectedRoute>
-						<Dashboard />
-					</ProtectedRoute>
-				}
-			/>
-			<Route
-				path="/workspace"
-				element={
-					<ProtectedRoute>
-						<Workstation />
-					</ProtectedRoute>
-				}
-			/>
-			<Route
-				path="/workspace/:projectId"
-				element={
-					<ProtectedRoute>
-						<Workstation />
-					</ProtectedRoute>
-				}
-			/>
+			<Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+			<Route path="/auth/reset-password" element={<ResetPasswordPage />} />
+			<Route path="/dashboard" element={app(<Dashboard />)} />
+			<Route path="/workspace/:projectId" element={app(<Workstation />)} />
+			<Route path="*" element={<Navigate to="/" replace />} />
 		</Routes>
 	);
 }
-
-export default App;

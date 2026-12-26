@@ -1,154 +1,101 @@
-import { useState, useEffect } from "react";
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
+import { Download, Loader2 } from "lucide-react";
+import api, { errorMessage } from "@/api";
+import { ErrorNote } from "@/components/error-note";
+import ProjectReview from "@/components/project-review";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import PaperDetailsModal from "@/components/paper-details-modal";
-import api from "@/api";
+import { Skeleton } from "@/components/ui/skeleton";
+import { shortAuthors } from "@/lib/utils";
 
-export default function SavedPapersPanel({ projectId }) {
-	const [isModalOpen, setIsModalOpen] = useState(false);
-	const [selectedPaper, setSelectedPaper] = useState(null);
-	const [savedPapers, setSavedPapers] = useState([]);
-	const [loading, setLoading] = useState(false);
-	const [error, setError] = useState(null);
+function ExportButton({ projectId, onError }) {
+	const [busy, setBusy] = useState(false);
 
-	useEffect(() => {
-		const fetchPapers = async () => {
-			if (!projectId) {
-				setSavedPapers([]);
-				return;
-			}
-
-			setLoading(true);
-			setError(null);
-			try {
-				const response = await api.get(`/projects/${projectId}`);
-				// Parse references from the project response
-				setSavedPapers(response.data.references || []);
-			} catch (err) {
-				console.error("Error fetching papers:", err);
-				setError(err.response?.data?.detail || "Failed to load saved papers");
-				setSavedPapers([]);
-			} finally {
-				setLoading(false);
-			}
-		};
-
-		fetchPapers();
-	}, [projectId]);
-
-	if (!projectId) {
-		return (
-			<div className="h-full flex flex-col bg-background border-l items-center justify-center">
-				<p className="text-muted-foreground">No project selected</p>
-			</div>
-		);
-	}
+	const handleExport = async () => {
+		setBusy(true);
+		onError("");
+		try {
+			const { data } = await api.get(`/projects/${projectId}/export`, {
+				responseType: "blob",
+			});
+			const link = document.createElement("a");
+			link.href = URL.createObjectURL(data);
+			link.download = "references.bib";
+			link.click();
+			URL.revokeObjectURL(link.href);
+		} catch (err) {
+			onError(errorMessage(err, "Could not export the papers. Try again."));
+		} finally {
+			setBusy(false);
+		}
+	};
 
 	return (
-		<>
-			<div className="h-full flex flex-col bg-background border-l">
-				{/* Header with Badge */}
-				<div className="p-4 border-b">
-					<Badge variant="secondary" className="text-sm">
-						Saved Papers
-					</Badge>
-				</div>
+		<Button variant="outline" size="sm" disabled={busy} onClick={handleExport}>
+			{busy ? <Loader2 className="animate-spin" /> : <Download />}
+			BibTeX
+		</Button>
+	);
+}
 
-				{/* Loading State */}
-				{loading && (
-					<div className="flex-1 flex items-center justify-center">
-						<p className="text-muted-foreground">Loading papers...</p>
-					</div>
+export default function SavedPapersPanel({
+	projectId,
+	papers,
+	loading,
+	onOpen,
+}) {
+	const [error, setError] = useState("");
+
+	return (
+		<section aria-label="Saved papers" className="flex h-full flex-col">
+			<div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+				<h2 className="mr-auto text-sm font-semibold">
+					Saved papers{" "}
+					<span className="font-normal text-muted-foreground tabular-nums">
+						{papers.length}
+					</span>
+				</h2>
+				{papers.length > 0 && (
+					<ExportButton projectId={projectId} onError={setError} />
 				)}
-
-				{/* Error State */}
-				{error && !loading && (
-					<div className="flex-1 flex flex-col items-center justify-center p-4">
-						<p className="text-red-500 text-sm text-center">{error}</p>
-					</div>
+				{papers.length > 1 && (
+					<ProjectReview projectId={projectId} onError={setError} />
 				)}
-
-				{/* Papers List */}
-				{!loading && !error && savedPapers.length === 0 && (
-					<div className="flex-1 flex items-center justify-center">
-						<p className="text-muted-foreground text-center">
-							No saved papers yet
-						</p>
-					</div>
-				)}
-
-				{!loading && !error && savedPapers.length > 0 && (
-					<div className="flex-1 overflow-y-auto">
-						<div className="p-4 space-y-4">
-							{savedPapers.map((paper) => (
-								<Card
-									key={paper.doi}
-									onClick={() => {
-										setSelectedPaper(paper);
-										setIsModalOpen(true);
-									}}
-									className="p-4 cursor-pointer hover:shadow-md transition-shadow"
-								>
-									<div className="space-y-3">
-										{/* Title */}
-										<h3 className="font-semibold text-sm line-clamp-2 hover:text-primary">
-											{paper.title || "Untitled"}
-										</h3>
-
-										{/* Author */}
-										<p className="text-xs text-muted-foreground">
-											{paper.author || "Unknown Author"}
-										</p>
-
-										{/* Abstract */}
-										<p className="text-xs text-muted-foreground line-clamp-3">
-											{paper.abstract || "No abstract available"}
-										</p>
-
-										{/* Buttons */}
-										<div className="flex justify-end gap-2 pt-2">
-											<Button
-												variant="outline"
-												size="sm"
-												className="h-7 text-xs"
-												onClick={(e) => {
-													e.stopPropagation();
-													setSelectedPaper(paper);
-													setIsModalOpen(true);
-												}}
-											>
-												Refs
-											</Button>
-											<Button
-												variant="outline"
-												size="sm"
-												className="h-7 text-xs"
-												onClick={(e) => {
-													e.stopPropagation();
-													setSelectedPaper(paper);
-													setIsModalOpen(true);
-												}}
-											>
-												Cited By
-											</Button>
-										</div>
-									</div>
-								</Card>
-							))}
-						</div>
-					</div>
-				)}
+				<ErrorNote className="w-full">{error}</ErrorNote>
 			</div>
 
-			<PaperDetailsModal
-				isOpen={isModalOpen}
-				onClose={() => setIsModalOpen(false)}
-				selectedPaper={selectedPaper}
-				allPapers={savedPapers}
-				onSelectPaper={(paper) => setSelectedPaper(paper)}
-				projectId={projectId}
-			/>
-		</>
+			{loading ? (
+				<div role="status" aria-label="Loading papers" className="space-y-2 p-4">
+					{[1, 2, 3].map((n) => (
+						<Skeleton key={n} className="h-14" />
+					))}
+				</div>
+			) : papers.length === 0 ? (
+				<p className="p-4 text-sm text-muted-foreground">
+					Save a paper from your results to keep it here. With two or more you
+					can draft a review.
+				</p>
+			) : (
+				<ul className="flex-1 divide-y overflow-y-auto">
+					{papers.map((paper) => (
+						<li key={paper.doi}>
+							<button
+								type="button"
+								onClick={() => onOpen(paper)}
+								className="block w-full space-y-0.5 px-4 py-3 text-left -outline-offset-2 transition-colors hover:bg-background"
+							>
+								<span className="line-clamp-2 text-sm leading-snug font-semibold">
+									{paper.title || "Untitled"}
+								</span>
+								<span className="block truncate text-sm text-muted-foreground">
+									{[paper.author && shortAuthors(paper.author), paper.year]
+										.filter(Boolean)
+										.join(", ")}
+								</span>
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+		</section>
 	);
 }

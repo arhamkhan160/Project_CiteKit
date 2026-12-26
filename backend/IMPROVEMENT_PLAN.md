@@ -18,7 +18,7 @@ Differences from the plan:
 
 - LangGraph graphs were kept, including the single-step ones, until the course-requirements question is answered.
 - `requirements.txt` now lists direct dependencies only. The old full freeze could not install on Python 3.14 or later.
-- Citation export is BibTeX only, and has no button in the frontend yet.
+- Citation export is BibTeX only.
 - The hourly search limit covers `POST /chat/`. `POST /research/` requires login but is not counted.
 - `authors` and `reference_authors` are no longer created, but are not dropped from existing databases.
 

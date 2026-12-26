@@ -1,51 +1,187 @@
-import { useParams } from "react-router-dom";
-import { AppSidebar } from "@/components/app-sidebar";
-// import { DataTable } from "@/components/data-table";
-// import { Projects } from "@/components/section-cards";
-import { SiteHeader } from "@/components/site-header";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
-// import ChatInput from "@/components/ai/prompt-input";
-import ConversationDemo from "@/components/ai/prompt-input";
-import SavedPapersPanel from "@/components/saved-papers-panel";
-
-// import { Group, Panel, Separator } from "react-resizable-panels";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import api, { errorMessage } from "@/api";
+import { AppShell } from "@/components/app-shell";
+import { ErrorNote } from "@/components/error-note";
+import PaperDetails from "@/components/paper-details";
+import SavedPapersPanel from "@/components/saved-papers-panel";
+import SearchChat from "@/components/search-chat";
+import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
 export default function Workstation() {
 	const { projectId } = useParams();
+	// A new project starts with fresh state
+	return <Workspace key={projectId} projectId={projectId} />;
+}
+
+function Workspace({ projectId }) {
+	const isMobile = useIsMobile();
+	const [project, setProject] = useState(null);
+	const [error, setError] = useState("");
+	const [chats, setChats] = useState([]);
+	const [chatsLoading, setChatsLoading] = useState(true);
+	const [threadId, setThreadId] = useState(null);
+	const [openPaper, setOpenPaper] = useState(null);
+	const [tab, setTab] = useState("search");
+
+	const loadProject = useCallback(async () => {
+		try {
+			setProject((await api.get(`/projects/${projectId}`)).data);
+			setError("");
+		} catch (err) {
+			setError(errorMessage(err, "Could not load this project."));
+		}
+	}, [projectId]);
+
+	const loadChats = useCallback(async () => {
+		try {
+			setChats((await api.get(`/threads/project/${projectId}`)).data);
+		} catch (err) {
+			setError(errorMessage(err, "Could not load your searches."));
+		} finally {
+			setChatsLoading(false);
+		}
+	}, [projectId]);
+
+	useEffect(() => {
+		loadProject();
+		loadChats();
+	}, [loadProject, loadChats]);
+
+	const saved = project?.references ?? [];
+	const savedDois = new Set(saved.map((paper) => paper.doi.toLowerCase()));
+
+	const savePaper = async (paper) => {
+		await api.post(`/projects/${projectId}/references`, {
+			doi: paper.doi,
+			title: paper.title || "Untitled",
+			author: paper.author,
+			abstract: paper.abstract,
+			year: paper.year,
+		});
+		await loadProject();
+	};
+
+	const removePaper = async (paper) => {
+		await api.delete(
+			`/projects/${projectId}/references/${encodeURI(paper.doi)}`,
+		);
+		await loadProject();
+	};
+
+	const deleteChat = async (id) => {
+		await api.delete(`/threads/${id}`);
+		if (id === threadId) setThreadId(null);
+		await loadChats();
+	};
+
+	const search = (
+		<SearchChat
+			projectId={projectId}
+			threadId={threadId}
+			onThreadCreated={(id) => {
+				setThreadId(id);
+				loadChats();
+			}}
+			savedDois={savedDois}
+			onSave={savePaper}
+			onOpen={setOpenPaper}
+		/>
+	);
+	const savedPanel = (
+		<SavedPapersPanel
+			projectId={projectId}
+			papers={saved}
+			loading={!project && !error}
+			onOpen={setOpenPaper}
+		/>
+	);
 
 	return (
-		<SidebarProvider
-			style={{
-				"--sidebar-width": "calc(var(--spacing) * 72)",
-				"--header-height": "calc(var(--spacing) * 12)",
+		<AppShell
+			title={project?.title ?? "Project"}
+			sidebar={{
+				chats,
+				loading: chatsLoading,
+				activeId: threadId,
+				onSelect: setThreadId,
+				onNewChat: () => {
+					setThreadId(null);
+					setTab("search");
+				},
+				onDelete: deleteChat,
 			}}
+			actions={
+				isMobile && (
+					<div role="group" aria-label="View" className="flex gap-1">
+						{[
+							["search", "Search"],
+							["saved", `Saved (${saved.length})`],
+						].map(([value, label]) => (
+							<Button
+								key={value}
+								variant="ghost"
+								aria-pressed={tab === value}
+								className={cn("px-3", tab === value && "bg-accent")}
+								onClick={() => setTab(value)}
+							>
+								{label}
+							</Button>
+						))}
+					</div>
+				)
+			}
 		>
-			<AppSidebar variant="inset" />
-
-			<SidebarInset className="flex h-screen flex-col">
-				<SiteHeader />
-
-				<div className="flex-1 overflow-hidden">
-					<Group direction="horizontal" className="flex-1 h-full">
-						<Panel defaultSize={70} minSize={20}>
-							<div className="h-full min-h-0">
-								<ConversationDemo />
-							</div>
-						</Panel>
-
-						<Separator className="group w-1 cursor-col-resize bg-border">
-							<div className="mx-auto h-full w-0.5 bg-muted-foreground/40 group-hover:bg-primary transition-colors" />
-						</Separator>
-
-						<Panel defaultSize={30} minSize={20}>
-							<div className="h-full min-h-0">
-								<SavedPapersPanel projectId={projectId} />
-							</div>
-						</Panel>
-					</Group>
+			{error && (
+				<div className="flex flex-wrap items-center gap-3 border-b p-3">
+					<ErrorNote>{error}</ErrorNote>
+					<Button
+						variant="outline"
+						onClick={() => {
+							loadProject();
+							loadChats();
+						}}
+					>
+						Try again
+					</Button>
+					<Button variant="outline" asChild>
+						<Link to="/dashboard">All projects</Link>
+					</Button>
 				</div>
-			</SidebarInset>
-		</SidebarProvider>
+			)}
+
+			{isMobile ? (
+				<>
+					{/* Both stay mounted so switching keeps a running search */}
+					<div className={cn("min-h-0 flex-1", tab !== "search" && "hidden")}>
+						{search}
+					</div>
+					<div className={cn("min-h-0 flex-1", tab !== "saved" && "hidden")}>
+						{savedPanel}
+					</div>
+				</>
+			) : (
+				<Group orientation="horizontal" className="min-h-0 flex-1">
+					<Panel defaultSize="68%" minSize="40%">
+						{search}
+					</Panel>
+					<Separator className="w-px bg-border outline-offset-0 transition-colors hover:bg-foreground data-[separator=active]:bg-foreground" />
+					<Panel defaultSize="32%" minSize="22%">
+						{savedPanel}
+					</Panel>
+				</Group>
+			)}
+
+			<PaperDetails
+				paper={openPaper}
+				savedDois={savedDois}
+				onSave={savePaper}
+				onRemove={removePaper}
+				onClose={() => setOpenPaper(null)}
+			/>
+		</AppShell>
 	);
 }

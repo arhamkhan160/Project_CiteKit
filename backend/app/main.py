@@ -1,4 +1,5 @@
 import logging
+import os
 
 from urllib.parse import urlsplit
 
@@ -79,4 +80,5 @@ def root():
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    # Render sets the variable, which shows whether a deploy has gone live
+    return {"status": "healthy", "version": os.environ.get("RENDER_GIT_COMMIT", "")[:7]}

@@ -1,5 +1,7 @@
 """Questions about full papers, and project reviews."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.agent import reader_agent as reader
@@ -23,6 +25,9 @@ def paper(db, monkeypatch):
         downloads.append(doi)
         return [{"page": 4, "content": TEXT}]
     monkeypatch.setattr(reader, "fetch_passages", fetch)
+    reader._read.cache_clear()
+    # Store at once, so that tests do not depend on timing
+    monkeypatch.setattr(reader, "_storing", SimpleNamespace(submit=lambda f, *a: f(*a)))
     monkeypatch.setattr(reader.vector_store, "similar_passages", lambda q, doi, n: [
         r for r in db.tables["paper_passages"] if r["doi"] == doi][:n])
     return downloads
@@ -51,6 +56,25 @@ def test_answer_keeps_only_quotes_that_are_in_the_paper(as_user, paper, monkeypa
     assert "Data?" in prompts[0] and "page 4" in prompts[0]
     client.post("/papers/ask", json=body)
     assert paper == [DOI]  # the PDF is read once
+
+
+def test_questions_work_without_the_passage_table(as_user, paper, monkeypatch):
+    def missing(*args):
+        raise RuntimeError("Could not find the table")
+    monkeypatch.setattr(reader.vector_store, "has_passages", missing)
+    answers(monkeypatch, ["twelve thousand scans from three hospitals"])
+    for _ in range(2):
+        response = as_user(ALICE).post("/papers/ask", json={"doi": DOI, "question": "q"})
+        assert response.status_code == 200 and response.json()["source"] == "full_text"
+    assert paper == [DOI]
+
+
+def test_passages_are_found_by_rare_shared_words():
+    texts = ["The study was about sleep.", "The participants were 40 adults.", "The end of the study."]
+    passages = [{"page": i, "content": t} for i, t in enumerate(texts)]
+    found = reader.best_by_words("How many participant were in the study?", passages, 2)
+    assert found[0]["page"] == 1 and len(found) == 2
+    assert len(reader.best_by_words("???", passages, 2)) == 2
 
 
 def test_answer_without_a_real_quote_is_marked(as_user, paper, monkeypatch):

@@ -34,6 +34,12 @@ jobs:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
       # Pages serves this for every address it has no file for, so app links work
       - run: cp dist/index.html dist/404.html
+      # Pages also answers these fixed addresses with status 200 instead of 404
+      - run: |
+          mkdir -p dist/auth
+          for page in dashboard auth/login auth/signup auth/forgot-password auth/reset-password; do
+            cp dist/index.html "dist/$page.html"
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/dist

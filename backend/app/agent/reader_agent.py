@@ -2,6 +2,10 @@
 import logging
 import re
 import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from math import log
 from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -43,6 +47,7 @@ class ReaderState(TypedDict):
     question: str
     history: list[str]  # earlier questions, oldest first
     full_text: bool
+    text: list[dict]  # the whole paper, while its vectors are not stored yet
     passages: list[dict]
     answer: str
     found: bool
@@ -54,22 +59,58 @@ class ReaderState(TypedDict):
 _locks = [threading.Lock() for _ in range(16)]
 
 
+# Vectors take a minute or more on a small server, so nobody waits for them
+_storing = ThreadPoolExecutor(max_workers=1)
+_read = lru_cache(maxsize=8)(lambda doi, link: fetch_passages(doi, link))
+
+
+def _store(doi: str, passages: list[dict]) -> None:
+    try:
+        if not vector_store.has_passages(doi):  # asked twice in the meantime
+            vectors = embed_texts([p["content"] for p in passages])
+            vector_store.save_passages(doi, passages, vectors)
+            logger.info("Stored %d passages of a paper", len(passages))
+    except Exception:
+        logger.exception("Storing a paper's passages failed")
+
+
+def _words(text: str) -> list[str]:
+    # The first six letters, so "participant" also matches "participants"
+    return [w[:6] for w in re.findall(r"\w+", text.lower()) if len(w) > 2]
+
+
+def best_by_words(query: str, passages: list[dict], count: int) -> list[dict]:
+    """The passages sharing the most words with the query, rare words first."""
+    texts = [Counter(_words(p["content"])) for p in passages]
+    weight = {
+        w: log(1 + len(texts) / n)
+        for w in set(_words(query)) if (n := sum(w in t for t in texts))
+    }
+    scores = [sum(v * t[w] / (t[w] + 1) for w, v in weight.items()) for t in texts]
+    best = sorted(range(len(texts)), key=lambda i: -scores[i])[:count]
+    return [passages[i] for i in best]
+
+
 def read_paper(state: ReaderState) -> ReaderState:
-    """Download and store the paper's text the first time someone asks about it."""
+    """Find the paper's stored text, or download it when there is none."""
     paper = state["paper"]
     doi = paper["doi"]
     # Two people opening the same paper should not process it twice
     with _locks[hash(doi) % len(_locks)]:
-        if vector_store.has_passages(doi):
-            return {**state, "full_text": True}
         try:
-            passages = fetch_passages(doi, paper.get("download_url"))
+            if vector_store.has_passages(doi):
+                return {**state, "full_text": True}
+            can_store = True
+        except Exception as e:  # such as a missing table: the paper itself still works
+            logger.warning("Stored passages are unavailable: %s", type(e).__name__)
+            can_store = False
+        try:
+            passages = _read(doi, paper.get("download_url"))
         except PdfUnavailable:
             return {**state, "full_text": False}
-        vectors = embed_texts([p["content"] for p in passages])
-        vector_store.save_passages(doi, passages, vectors)
-        logger.info("Stored %d passages of a paper", len(passages))
-    return {**state, "full_text": True}
+    if can_store:
+        _storing.submit(_store, doi, passages)
+    return {**state, "full_text": True, "text": passages}
 
 
 def find_passages(state: ReaderState) -> ReaderState:
@@ -78,8 +119,11 @@ def find_passages(state: ReaderState) -> ReaderState:
     if state["full_text"]:
         # The previous question gives meaning to follow-ups such as "and why?"
         query = " ".join([*state["history"][-1:], state["question"]])
-        passages += vector_store.similar_passages(
-            embed_query(query), state["paper"]["doi"], PASSAGES
+        passages += (
+            best_by_words(query, state["text"], PASSAGES) if state["text"]
+            else vector_store.similar_passages(
+                embed_query(query), state["paper"]["doi"], PASSAGES
+            )
         )
     return {**state, "passages": passages}
 
@@ -145,7 +189,7 @@ def ask_paper(paper: dict, question: str, history: list[str]) -> dict:
     """Raises LLMUnavailable when no model answers."""
     state = reader_agent.invoke({
         "paper": paper, "question": question, "history": history,
-        "full_text": False, "passages": [], "answer": "", "found": False, "quotes": [],
+        "full_text": False, "text": [], "passages": [], "answer": "", "found": False, "quotes": [],
     })
     return {
         "answer": state["answer"],

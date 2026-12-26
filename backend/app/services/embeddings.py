@@ -37,6 +37,8 @@ def _load():
     tokenizer.enable_truncation(MAX_TOKENS)
     tokenizer.enable_padding()
     options = onnxruntime.SessionOptions()
+    # Several threads take three times the processor time, too much for small servers
+    options.intra_op_num_threads = 1
     options.enable_cpu_mem_arena = False  # gives memory back after each batch
     session = onnxruntime.InferenceSession(
         str(model), options, providers=["CPUExecutionProvider"]

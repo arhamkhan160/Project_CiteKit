@@ -1,254 +1,269 @@
-import requests
-from typing import TypedDict
-from langgraph.graph import StateGraph, END
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage
-from .Librarian_class import AgentState
-from app.config import get_settings
-from .cross__ref_agent import cross_ref_agent
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from app.db.supabase import supabase
+import logging
+import html
+import re
+import threading
+import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
-# -------- OpenAlex Helpers -------- #
-settings = get_settings()
+import requests
+from langgraph.graph import END, StateGraph
 
-def de_invert_abstract(inverted_index):
+from app.agent.critic_agent import critique_results
+from app.config import get_settings
+from app.db.supabase import get_admin
+from app.services import vector_store
+from app.services.doi import normalize_doi
+from app.services.embeddings import embed_query
+from app.services.llm import LLMUnavailable
+
+from .cross__ref_agent import fetch_core_data, fetch_dimensions_metrics
+from .Librarian_class import AgentState
+from .query_expansion_agent import MAX_SEARCHES, MAX_TITLES, expand_query
+
+logger = logging.getLogger(__name__)
+
+# Measured with eval/run.py; rerun it before changing these
+RESULTS_PER_SEARCH = 50
+CANDIDATE_N = 20  # Papers sent to the critic
+RRF_K = 10  # Rank fusion constant; lower favours the top of each search
+CITATION_WEIGHT = 1.0  # Compared to 1 for each search
+SAVED_N = 10  # Papers from earlier searches that may join a new one
+SAVED_MIN_SIMILARITY = 0.75  # Below this they are usually about something else
+
+CACHE_AGE = timedelta(days=30)
+METRIC_FIELDS = (
+    "times_cited",
+    "recent_citations",
+    "relative_citation_ratio",
+    "field_citation_ratio",
+)
+
+
+class SearchUnavailable(Exception):
+    """Every paper search failed, as opposed to finding nothing."""
+
+
+# -------- OpenAlex -------- #
+
+def plain_text(title: str | None) -> str:
+    """OpenAlex titles can hold markup, such as <i>E. coli</i> or &amp;."""
+    tags = r"</?(?:i|b|u|em|strong|sub|sup|scp|tt|span|(?:jats|mml):\w+)\b[^>]*>"
+    return html.unescape(re.sub(tags, "", title or "", flags=re.IGNORECASE)).strip()
+
+
+def de_invert_abstract(inverted_index) -> str | None:
     if not inverted_index:
-        return "No abstract available."
-
-    abstract_words = {}
-    for word, positions in inverted_index.items():
-        for pos in positions:
-            abstract_words[pos] = word
-
-    return " ".join(abstract_words[i] for i in sorted(abstract_words))
+        return None
+    words = {pos: word for word, places in inverted_index.items() for pos in places}
+    return " ".join(words[i] for i in sorted(words))
 
 
-def search_openalex(search_query: str, per_page: int = 5):
-    base_url = "https://api.openalex.org/works"
-    params = {"search": search_query, "per_page": per_page}
+_semantic_lock = threading.Lock()
+_semantic_last = 0.0
 
+
+def _wait_for_semantic_turn() -> None:
+    """
+    OpenAlex allows one semantic search per second.
+    ponytail: counted per server process; several processes would need a shared one
+    """
+    global _semantic_last
+    with _semantic_lock:
+        time.sleep(max(0.0, _semantic_last + 1.5 - time.monotonic()))
+        _semantic_last = time.monotonic()
+
+
+def search_openalex(
+    query: str, years: str | None = None, semantic: bool = False
+) -> list[dict]:
+    """
+    Search OpenAlex, best match first, by keywords or by meaning. `years` is a
+    range such as "2020-2024", "2020-" or "-2015".
+    Raises requests.RequestException on failure.
+    """
+    # Semantic search refuses the has_doi filter; papers without one are dropped below
+    filters = "is_retracted:false" if semantic else "has_doi:true,is_retracted:false"
+    if years:
+        filters += f",publication_year:{years}"
+    if semantic:
+        search = {"search.semantic": query[:1500]}
+        _wait_for_semantic_turn()
+    else:
+        search = {"search": re.sub(r"[?*]", " ", query)}  # these are wildcards
+    params = {
+        **search,
+        "filter": filters,
+        "per_page": RESULTS_PER_SEARCH,
+        "select": "doi,display_name,publication_year,abstract_inverted_index,"
+                  "authorships,cited_by_count",
+    }
+    if key := get_settings().openalex_api_key:
+        params["api_key"] = key
+    response = requests.get(
+        "https://api.openalex.org/works", params=params, timeout=15
+    )
+    response.raise_for_status()
+
+    papers = []
+    for work in response.json().get("results", []):
+        doi = normalize_doi(work.get("doi"))
+        if not doi:
+            continue
+        names = [
+            (a.get("author") or {}).get("display_name")
+            for a in work.get("authorships") or []
+        ]
+        papers.append({
+            "title": plain_text(work.get("display_name")) or "Untitled",
+            "doi": doi,
+            "year": work.get("publication_year"),
+            "abstract": de_invert_abstract(work.get("abstract_inverted_index")),
+            "author": ", ".join(n for n in names if n) or None,
+            "cited_by_count": work.get("cited_by_count") or 0,
+        })
+    return papers
+
+
+def _try_search(
+    query: str, years: str | None, semantic: bool = False
+) -> list[dict] | None:
     try:
-        response = requests.get(base_url, params=params)
-        response.raise_for_status()
-        data = response.json()
-
-        results = []
-        for work in data.get('results', [])[:per_page]:
-            title = work.get('display_name', 'N/A')
-            doi = work.get('doi', 'N/A')
-            year = work.get('publication_year', 'N/A')
-
-            raw_abstract = work.get('abstract_inverted_index')
-            abstract_text = de_invert_abstract(raw_abstract)
-
-            # Extract author names from authorships
-            authorships = work.get('authorships', [])
-            author_names = ", ".join(
-                a.get('author', {}).get('display_name', '')
-                for a in authorships
-                if a.get('author', {}).get('display_name')
-            ) or None
-
-            results.append({
-                'title': title,
-                'doi': doi,
-                'year': year,
-                'abstract': abstract_text,
-                'author': author_names
-            })
-
-        return results
-    except Exception as e:
-        return [{"error": str(e)}]
-
-
-# -------- LangGraph State -------- #
-
-def get_llm():
-    return ChatGroq(
-        model="llama-3.3-70b-versatile",
-        temperature=0,
-        api_key=settings.groq_api_key
-    )
-
-
-# -------- Helpers -------- #
-
-def _normalize_doi(doi: str) -> str:
-    """Normalize a DOI to a consistent lowercase format without URL prefix."""
-    if not doi:
-        return ""
-    return doi.replace("https://doi.org/", "").strip().lower()
-
-
-def get_paper_from_db(doi: str):
-    """Fetch paper + metrics from Supabase if it exists."""
-
-    ref = (
-        supabase.table("reference")
-        .select("*")
-        .eq("doi", doi)
-        .execute()
-    )
-
-    if not ref.data:
+        return search_openalex(query, years, semantic)
+    except requests.RequestException as e:
+        # Not the exception text: its URL contains the API key
+        code = getattr(e.response, "status_code", None)
+        logger.warning("OpenAlex search failed: %s (HTTP %s)", type(e).__name__, code)
         return None
 
-    paper = ref.data[0]
 
-    metrics = (
-        supabase.table("reference_metrics")
-        .select("*")
-        .eq("doi", doi)
-        .execute()
+def _search_saved(topic: str, years: str | None) -> list[dict]:
+    """Papers from earlier searches with a similar meaning (vector database)."""
+    try:
+        start, _, end = (years or "").partition("-")
+        rows = vector_store.similar_papers(
+            embed_query(topic), SAVED_N, int(start or 0) or None, int(end or 0) or None
+        )
+    except Exception as e:  # an extra source, so never stop a search for it
+        logger.warning("Vector search failed: %s", type(e).__name__)
+        return []
+    return [row for row in rows if row["similarity"] >= SAVED_MIN_SIMILARITY]
+
+
+# -------- Merging -------- #
+
+def _same_paper_key(paper: dict) -> tuple[str, str]:
+    """Equal for a preprint and its published version, which have different DOIs."""
+    first_author = (paper.get("author") or "").split(",")[0].split()
+    return (
+        re.sub(r"\W", "", paper["title"].lower()),
+        first_author[-1].lower() if first_author else paper["doi"],
     )
 
-    paper["dimensions_metrics"] = metrics.data[0] if metrics.data else None
 
-    return paper
-
-
-def _enrich_paper(paper):
-
-    if "error" in paper:
-        return paper
-
-    doi = paper.get("doi")
-
-    if not doi:
-        return paper
-
-    clean_doi = doi.replace("https://doi.org/", "")
-
-    # ---------------------------
-    # 1. Check Supabase cache
-    # ---------------------------
-    db_paper = get_paper_from_db(clean_doi)
-
-    if db_paper and db_paper.get("dimensions_metrics"):
-        paper["abstract"] = db_paper.get("abstract")
-        paper["year"] = db_paper.get("year")
-        paper["author"] = db_paper.get("author")
-        paper["dimensions_metrics"] = db_paper.get("dimensions_metrics")
-
-        paper["source"] = "supabase_cache"
-        return paper
-
-    # ---------------------------
-    # 2. Otherwise call APIs
-    # ---------------------------
-    cross_state = {
-        "doi": clean_doi,
-        "full_text": None,
-        "download_url": None,
-        "authors_metrics": [],
-        "dimensions_metrics": None,
-        "errors": []
-    }
-
-    try:
-        cross_result = cross_ref_agent.invoke(cross_state)
-
-        paper["metrics"] = cross_result.get("authors_metrics", [])
-        paper["full_text"] = cross_result.get("full_text")
-        paper["download_url"] = cross_result.get("download_url")
-        paper["dimensions_metrics"] = cross_result.get("dimensions_metrics")
-
-        paper["source"] = "api"
-
-    except Exception as e:
-        paper["cross_ref_error"] = str(e)
-
-    return paper
+def merge_searches(searches: list[list[dict]]) -> list[dict]:
+    """
+    Reciprocal rank fusion: a paper gains points from its position in each
+    search, plus some for how its citations compare within the pool.
+    """
+    points: Counter = Counter()
+    papers: dict[tuple, dict] = {}
+    for found in searches:
+        seen = set()
+        for position, paper in enumerate(found):
+            key = _same_paper_key(paper)
+            if key in seen:
+                continue
+            seen.add(key)
+            points[key] += 1 / (RRF_K + position)
+            kept = papers.get(key)
+            # Of two versions, keep one with an abstract, then the most cited
+            if kept is None or (bool(paper["abstract"]), paper["cited_by_count"]) > (
+                bool(kept["abstract"]), kept["cited_by_count"]
+            ):
+                papers[key] = paper
+    by_citations = sorted(papers, key=lambda k: -papers[k]["cited_by_count"])
+    for position, key in enumerate(by_citations):
+        points[key] += CITATION_WEIGHT / (RRF_K + position)
+    return [papers[key] for key, _ in points.most_common()]
 
 
 # -------- Nodes -------- #
 
-CANDIDATE_N = 25  # Papers sent to critic for scoring
-FINAL_N = 5       # Papers returned after ranking
-
-
-def extract_search_terms(query: str) -> str:
-    """Single LLM call: convert one natural-language query into keywords."""
-    llm = get_llm()
-    prompt = f"""You are a research assistant. Extract the key academic search terms
-from the following natural language query. Return ONLY the search terms
-separated by spaces. No additional text or explanation.
-
-Query: {query}
-
-Search terms:"""
-    response = llm.invoke([HumanMessage(content=prompt)])
-    cleaned = response.content.strip()
-    return cleaned if cleaned else query
-
-
 def search_and_rank(state: AgentState) -> AgentState:
-    """
-    For each expanded query: extract keywords (1 LLM call each),
-    search OpenAlex, count DOI frequency across all queries,
-    pick top candidates, then enrich.
-    """
-    expanded_queries = state.get("expanded_queries", [])
-    if not expanded_queries:
-        expanded_queries = [state["user_query"]]
-
-    # --- Phase 1: Extract keywords + search OpenAlex per query ---
-    doi_count: Counter = Counter()
-    paper_map: dict[str, dict] = {}  # normalized DOI → paper dict
-    all_search_terms: list[str] = []
-
-    for query in expanded_queries:
-        # Extract keywords via LLM
-        keywords = extract_search_terms(query)
-        search_term = keywords.strip().replace(" ", "+")
-        all_search_terms.append(search_term)
-
-        results = search_openalex(search_term, per_page=7)
-        for paper in results:
-            if "error" in paper:
-                continue
-            doi = paper.get("doi", "")
-            norm = _normalize_doi(doi)
-            if not norm:
-                continue
-            doi_count[norm] += 1
-            if norm not in paper_map:
-                paper_map[norm] = paper
-
-    # --- Phase 2: Rank by frequency, pick top candidates for critic ---
-    ranked_dois = sorted(
-        paper_map.keys(),
-        key=lambda d: doi_count[d],
-        reverse=True
-    )[:CANDIDATE_N]
-
-    top_papers = []
-    for doi in ranked_dois:
-        paper = paper_map[doi]
-        paper["appearance_count"] = doi_count[doi]
-        top_papers.append(paper)
-
-    # --- Phase 3: Enrich only candidates in parallel ---
-    with ThreadPoolExecutor(max_workers=min(CANDIDATE_N, 10)) as executor:
-        futures = {executor.submit(_enrich_paper, p): p for p in top_papers}
-        enriched = []
-        for future in as_completed(futures):
-            try:
-                enriched.append(future.result())
-            except Exception as e:
-                paper = futures[future]
-                paper["cross_ref_error"] = str(e)
-                enriched.append(paper)
-
-    search_terms = " | ".join(all_search_terms)
-
-    return {**state, "results": enriched, "search_terms": search_terms}
+    """Run every search in parallel and merge them into one ranked list."""
+    queries = list(dict.fromkeys([state["topic"], *state["expanded_queries"]]))
+    with ThreadPoolExecutor(max_workers=len(queries) + 2) as executor:
+        saved = executor.submit(_search_saved, state["topic"], state["years"])
+        by_meaning = executor.submit(_try_search, state["topic"], state["years"], True)
+        searches = list(
+            executor.map(lambda q: _try_search(q, state["years"]), queries)
+        )
+        searches.append(by_meaning.result())
+    if all(found is None for found in searches):
+        raise SearchUnavailable
+    searches.append(saved.result())
+    merged = merge_searches([found or [] for found in searches])
+    return {**state, "results": merged[:CANDIDATE_N], "search_terms": " | ".join(queries)}
 
 
-from app.agent.critic_agent import critique_results
+def _load_cached(dois: list[str]) -> dict[str, dict]:
+    """Metrics and download links already saved by earlier searches."""
+    try:
+        rows = (
+            get_admin()
+            .table("reference_metrics")
+            .select(
+                f"doi, updated_at, {', '.join(METRIC_FIELDS)}, reference(download_url)"
+            )
+            .in_("doi", dois)
+            .execute()
+            .data
+        )
+    except Exception:
+        logger.exception("Paper cache lookup failed")
+        return {}
+    oldest = datetime.now(timezone.utc) - CACHE_AGE
+    return {
+        row["doi"]: {
+            "fresh": datetime.fromisoformat(row["updated_at"]) > oldest,
+            "dimensions_metrics": {f: row[f] for f in METRIC_FIELDS},
+            "download_url": (row.get("reference") or {}).get("download_url"),
+        }
+        for row in rows
+    }
+
+
+def _details(doi: str, cached: dict | None) -> dict:
+    """Metrics and download link: cached if fresh, else fetched."""
+    cached = cached or {}
+    found = {
+        "doi": doi,
+        "download_url": None,
+        "authors_metrics": [],
+        "dimensions_metrics": None,
+        "errors": [],
+    }
+    if not cached.get("fresh"):
+        fetch_core_data(found)
+        fetch_dimensions_metrics(found)
+    # Old values are better than none when a fetch fails
+    return {k: found[k] or cached.get(k) for k in ("download_url", "dimensions_metrics")}
+
+
+def enrich(state: AgentState) -> AgentState:
+    """Add citation metrics and download links to the final papers."""
+    papers = state["results"]
+    if not papers:
+        return state
+    cached = _load_cached([p["doi"] for p in papers])
+    with ThreadPoolExecutor(max_workers=len(papers)) as executor:
+        details = list(
+            executor.map(lambda p: _details(p["doi"], cached.get(p["doi"])), papers)
+        )
+    return {**state, "results": [{**p, **d} for p, d in zip(papers, details)]}
+
 
 # -------- Graph -------- #
 
@@ -256,12 +271,48 @@ def create_research_agent():
     graph = StateGraph(AgentState)
     graph.add_node("search_and_rank", search_and_rank)
     graph.add_node("critique", critique_results)
-
-    graph.add_edge("search_and_rank", "critique")
-    graph.add_edge("critique", END)
+    graph.add_node("enrich", enrich)
 
     graph.set_entry_point("search_and_rank")
+    graph.add_edge("search_and_rank", "critique")
+    graph.add_edge("critique", "enrich")
+    graph.add_edge("enrich", END)
     return graph.compile()
 
 
 agent = create_research_agent()
+
+
+def _year_range(year_from: int | None, year_to: int | None) -> str | None:
+    if not year_from and not year_to:
+        return None
+    if year_from and year_to and year_from > year_to:
+        year_from, year_to = year_to, year_from
+    return f"{year_from or ''}-{year_to or ''}"
+
+
+def find_papers(user_query: str, previous_queries: list[str] = ()) -> AgentState:
+    """Full pipeline: expand the query, search, critique, enrich."""
+    started = time.monotonic()
+    topic, searches, years = user_query, [], None
+    try:
+        expanded = expand_query(user_query, list(previous_queries))
+        topic = expanded.topic
+        searches = expanded.searches[:MAX_SEARCHES] + expanded.titles[:MAX_TITLES]
+        years = _year_range(expanded.year_from, expanded.year_to)
+    except LLMUnavailable as e:
+        logger.warning("Query expansion failed (%s); searching the original query", e)
+    state = agent.invoke({
+        "topic": topic,
+        "expanded_queries": searches,
+        "years": years,
+        "search_terms": "",
+        "results": [],
+    })
+    papers = state["results"]
+    logger.info(
+        "Search done in %.1fs: %d papers, expanded=%s, years=%s, ai_ranked=%s",
+        time.monotonic() - started, len(papers), bool(searches), years,
+        bool(papers) and papers[0]["score"] is not None,
+    )
+    return state

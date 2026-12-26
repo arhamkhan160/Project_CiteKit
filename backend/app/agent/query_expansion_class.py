@@ -1,17 +1,17 @@
-from pydantic import BaseModel
-from typing import TypedDict, Optional
+from typing import List, Optional, TypedDict
+
+from pydantic import BaseModel, Field
 
 
-class QueryExpansionRequest(BaseModel):
-    user_query: str
-    research_summary: str
-
-
-class QueryExpansionResponse(BaseModel):
-    expanded_queries: list[str]
+class ExpandedQuery(BaseModel):
+    topic: str = Field(min_length=1)  # the request as one self-contained search
+    searches: List[str] = []
+    titles: List[str] = []  # guesses at papers the user may mean
+    year_from: Optional[int] = None
+    year_to: Optional[int] = None
 
 
 class QueryExpansionState(TypedDict):
     user_query: str
-    research_summary: str
-    expanded_queries: Optional[list[str]]
+    previous_queries: list[str]
+    expanded: Optional[ExpandedQuery]

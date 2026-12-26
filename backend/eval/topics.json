@@ -1,0 +1,122 @@
+[
+ {
+  "query": "neural network architecture based only on attention without recurrence",
+  "expect": "Attention Is All You Need"
+ },
+ {
+  "query": "training very deep networks using skip connections for image classification",
+  "expect": "Deep Residual Learning for Image Recognition"
+ },
+ {
+  "query": "pretraining bidirectional transformers for language understanding",
+  "expect": "BERT: Pre-training of Deep Bidirectional Transformers"
+ },
+ {
+  "query": "combining retrieval with text generation for knowledge intensive NLP",
+  "expect": "Retrieval-Augmented Generation for Knowledge-Intensive NLP"
+ },
+ {
+  "query": "predicting protein structure from amino acid sequence with deep learning",
+  "expect": "Highly accurate protein structure prediction with AlphaFold"
+ },
+ {
+  "query": "RNA guided DNA endonuclease for programmable genome editing",
+  "expect": "A Programmable Dual-RNA"
+ },
+ {
+  "query": "convolutional network for biomedical image segmentation with few annotated images",
+  "expect": "U-Net: Convolutional Networks for Biomedical Image Segmentation"
+ },
+ {
+  "query": "low-rank fine-tuning of large language models",
+  "expect": "LoRA: Low-Rank Adaptation"
+ },
+ {
+  "query": "explaining predictions of any black box classifier locally",
+  "expect": "\"Why Should I Trust You?\""
+ },
+ {
+  "query": "scalable gradient tree boosting system",
+  "expect": "XGBoost"
+ },
+ {
+  "query": "synthetic oversampling for imbalanced classification datasets",
+  "expect": "SMOTE: Synthetic Minority Over-sampling Technique"
+ },
+ {
+  "query": "semi-supervised node classification with graph convolutions",
+  "expect": "Semi-Supervised Classification with Graph Convolutional Networks"
+ },
+ {
+  "query": "training models across many phones without collecting their data centrally",
+  "expect": "Communication-Efficient Learning of Deep Networks from Decentralized Data"
+ },
+ {
+  "query": "learning to play Atari games from pixels with reinforcement learning",
+  "expect": "Human-level control through deep reinforcement learning"
+ },
+ {
+  "query": "detecting diabetic retinopathy in retinal photographs using deep learning",
+  "expect": "Development and Validation of a Deep Learning Algorithm for Detection of Diabetic Retinopathy"
+ },
+ {
+  "query": "dermatologist level skin cancer diagnosis from photos",
+  "expect": "Dermatologist-level classification of skin cancer"
+ },
+ {
+  "query": "racial bias in an algorithm used to manage health care populations",
+  "expect": "Dissecting racial bias in an algorithm used to manage the health of populations"
+ },
+ {
+  "query": "how much published psychology research can be reproduced",
+  "expect": "Estimating the reproducibility of psychological science"
+ },
+ {
+  "query": "usefulness and ease of use as drivers of information technology acceptance",
+  "expect": "Perceived Usefulness, Perceived Ease of Use"
+ },
+ {
+  "query": "using thematic analysis in qualitative psychology research",
+  "expect": "Using thematic analysis in psychology"
+ },
+ {
+  "query": "guideline for reporting systematic reviews updated 2020",
+  "expect": "The PRISMA 2020 statement"
+ },
+ {
+  "query": "effect of losses versus gains on decisions under risk",
+  "expect": "Prospect Theory"
+ },
+ {
+  "query": "global amount of plastic waste entering the ocean from land",
+  "expect": "Plastic waste inputs from land into the ocean"
+ },
+ {
+  "query": "high resolution global maps of forest loss and gain",
+  "expect": "High-Resolution Global Maps of 21st-Century Forest Cover Change"
+ },
+ {
+  "query": "organometal halide perovskites as light absorbers in solar cells",
+  "expect": "Organometal Halide Perovskites as Visible-Light Sensitizers"
+ },
+ {
+  "query": "electric field effect in atomically thin carbon films",
+  "expect": "Electric Field Effect in Atomically Thin Carbon Films"
+ },
+ {
+  "query": "observation of gravitational waves from merging black holes",
+  "expect": "Observation of Gravitational Waves from a Binary Black Hole Merger"
+ },
+ {
+  "query": "mRNA vaccine efficacy against covid-19 phase 3 trial",
+  "expect": "Safety and Efficacy of the BNT162b2 mRNA Covid-19 Vaccine"
+ },
+ {
+  "query": "reprogramming adult cells into pluripotent stem cells with defined factors",
+  "expect": "Induction of Pluripotent Stem Cells from"
+ },
+ {
+  "query": "dangers of ever larger language models",
+  "expect": "On the Dangers of Stochastic Parrots"
+ }
+]

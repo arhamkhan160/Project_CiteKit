@@ -1,245 +1,203 @@
-from fastapi import APIRouter, HTTPException, status
-from app.db.supabase import get_supabase
+import requests
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
+from supabase import AuthError
+
 from app.config import get_settings
+from app.db.supabase import new_client, security
 from app.schemas import (
-    UserSignUp,
-    UserLogin,
+    EmailRequest,
+    MessageResponse,
+    PasswordUpdate,
+    RefreshRequest,
     TokenResponse,
-    MessageResponse
+    UserLogin,
+    UserSignUp,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 settings = get_settings()
 
 
-@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def signup(user_data: UserSignUp):
-    """
-    Register a new user with email/password and create their profile.
-    Collects name during signup.
-    Profile is auto-created via database trigger using the user metadata.
-    """
-    supabase = get_supabase()
+def _token_response(client, auth_response) -> TokenResponse:
+    """Build the login/refresh response. `client` is signed in as the user."""
+    user, session = auth_response.user, auth_response.session
+    profile = client.table("profiles").select("name").eq("id", user.id).execute()
+    return TokenResponse(
+        access_token=session.access_token,
+        refresh_token=session.refresh_token,
+        expires_in=session.expires_in,
+        user={
+            "id": user.id,
+            "email": user.email,
+            "name": (profile.data[0]["name"] if profile.data else "") or "",
+        },
+    )
 
+
+def _auth_failure(e: AuthError) -> HTTPException:
+    """Pass Supabase's user-facing message on, but hide its server errors."""
+    code = getattr(e, "status", 400)
+    if not code or code >= 500:  # 0 or None: Supabase could not be reached
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Authentication service unavailable"
+        )
+    return HTTPException(code, e.message)
+
+
+@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def signup(user_data: UserSignUp):
+    """
+    Register a new user. A database trigger creates the profile from the
+    user metadata.
+    """
     try:
-        # Sign up user with Supabase Auth - store user data in metadata
-        # The database trigger will auto-create the profile from this metadata
-        auth_response = supabase.auth.sign_up({
+        auth_response = new_client().auth.sign_up({
             "email": user_data.email,
             "password": user_data.password,
-            "options": {
-                "data": {
-                    "name": user_data.name
-                }
-            }
+            "options": {"data": {"name": user_data.name}},
         })
-
-        if auth_response.user is None:
+    except AuthError as e:
+        if e.code in ("user_already_exists", "email_exists"):
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to create user account"
+                status.HTTP_409_CONFLICT, "User with this email already exists"
             )
+        raise _auth_failure(e)
 
-        user_id = auth_response.user.id
-
-        if auth_response.session:
-            return TokenResponse(
-                access_token=auth_response.session.access_token,
-                refresh_token=auth_response.session.refresh_token,
-                expires_in=auth_response.session.expires_in,
-                user={
-                    "id": user_id,
-                    "email": user_data.email,
-                    "name": user_data.name
-                }
-            )
-        else:
-            # Email confirmation is required
-            return TokenResponse(
-                access_token="",
-                refresh_token="",
-                expires_in=0,
-                user={
-                    "id": user_id,
-                    "email": user_data.email,
-                    "name": user_data.name,
-                    "message": "Please check your email to confirm your account"
-                }
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        error_message = str(e)
-        if "already registered" in error_message.lower() or "already exists" in error_message.lower():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="User with this email already exists"
-            )
+    if auth_response.user is None:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error during signup: {error_message}"
+            status.HTTP_400_BAD_REQUEST, "Failed to create user account"
         )
+
+    user = {
+        "id": auth_response.user.id,
+        "email": user_data.email,
+        "name": user_data.name,
+    }
+    session = auth_response.session
+    if session is None:
+        # Email confirmation is required
+        user["message"] = "Please check your email to confirm your account"
+        return TokenResponse(access_token="", refresh_token="", expires_in=0, user=user)
+
+    return TokenResponse(
+        access_token=session.access_token,
+        refresh_token=session.refresh_token,
+        expires_in=session.expires_in,
+        user=user,
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(credentials: UserLogin):
-    """
-    Login with email and password.
-    Returns access token and user profile information.
-    """
-    supabase = get_supabase()
-
+def login(credentials: UserLogin):
+    """Login with email and password."""
+    client = new_client()
     try:
-        auth_response = supabase.auth.sign_in_with_password({
-            "email": credentials.email,
-            "password": credentials.password
-        })
-
-        if auth_response.user is None or auth_response.session is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password"
-            )
-
-        # Fetch user profile
-        profile_response = supabase.table("profiles").select("*").eq(
-            "id", auth_response.user.id
-        ).single().execute()
-
-        profile = profile_response.data if profile_response.data else {}
-
-        return TokenResponse(
-            access_token=auth_response.session.access_token,
-            refresh_token=auth_response.session.refresh_token,
-            expires_in=auth_response.session.expires_in,
-            user={
-                "id": auth_response.user.id,
-                "email": auth_response.user.email,
-                "name": profile.get("name", "")
-            }
+        auth_response = client.auth.sign_in_with_password(
+            {"email": credentials.email, "password": credentials.password}
         )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        error_message = str(e)
-        if "invalid" in error_message.lower() or "credentials" in error_message.lower():
+    except AuthError as e:
+        if e.code == "email_not_confirmed":
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password"
+                status.HTTP_401_UNAUTHORIZED,
+                "Please confirm your email before logging in. "
+                "Check your inbox for the confirmation link.",
             )
-        if "email not confirmed" in error_message.lower():
+        if e.code == "invalid_credentials":
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Please confirm your email before logging in. Check your inbox for the confirmation link."
+                status.HTTP_401_UNAUTHORIZED, "Invalid email or password"
             )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error during login: {error_message}"
-        )
+        raise _auth_failure(e)
+    return _token_response(client, auth_response)
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(data: dict):
-    """
-    Refresh the access token using refresh token.
-    """
-    supabase = get_supabase()
-    
-    refresh_token = data.get("refresh_token") if isinstance(data, dict) else data
-
+def refresh_token(data: RefreshRequest):
+    """Exchange a refresh token for a new session."""
+    client = new_client()
     try:
-        auth_response = supabase.auth.refresh_session(refresh_token)
-
-        if auth_response.session is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token"
-            )
-
-        # Fetch user profile
-        profile_response = supabase.table("profiles").select("*").eq(
-            "id", auth_response.user.id
-        ).single().execute()
-
-        profile = profile_response.data if profile_response.data else {}
-
-        return TokenResponse(
-            access_token=auth_response.session.access_token,
-            refresh_token=auth_response.session.refresh_token,
-            expires_in=auth_response.session.expires_in,
-            user={
-                "id": auth_response.user.id,
-                "email": auth_response.user.email,
-                "name": profile.get("name", "")
-            }
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error refreshing token: {str(e)}"
-        )
+        auth_response = client.auth.refresh_session(data.refresh_token)
+    except AuthError as e:
+        failure = _auth_failure(e)
+        if failure.status_code in (429, 503):
+            raise failure
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
+    if auth_response.session is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
+    return _token_response(client, auth_response)
 
 
 @router.post("/logout", response_model=MessageResponse)
-async def logout():
-    """
-    Logout the current user.
-    Note: This invalidates the session on Supabase side.
-    """
-    supabase = get_supabase()
-
+def logout(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """End the caller's current session; their other devices stay signed in."""
     try:
-        supabase.auth.sign_out()
-        return MessageResponse(message="Successfully logged out")
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error during logout: {str(e)}"
-        )
+        new_client().auth.admin.sign_out(credentials.credentials, "local")
+    except AuthError as e:
+        # An expired or already ended session is as logged out as it gets
+        if getattr(e, "status", None) not in (401, 403, 404):
+            raise _auth_failure(e)
+    return MessageResponse(message="Successfully logged out")
 
 
 @router.post("/reset-password", response_model=MessageResponse)
-async def reset_password(email: str):
-    """
-    Send password reset email.
-    """
-    supabase = get_supabase()
-
+def reset_password(data: EmailRequest):
+    """Send password reset email."""
     try:
-        supabase.auth.reset_password_email(
-            email,
-            options={
-                "redirect_to": f"{settings.frontend_url}/auth/reset-password"
-            }
+        new_client().auth.reset_password_for_email(
+            data.email,
+            options={"redirect_to": f"{settings.frontend_url}/auth/reset-password"},
         )
-        return MessageResponse(message="Password reset email sent")
-    except Exception as e:
+    except AuthError as e:
+        raise _auth_failure(e)
+    return MessageResponse(message="Password reset email sent")
+
+
+@router.post("/update-password", response_model=MessageResponse)
+def update_password(
+    data: PasswordUpdate,
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+):
+    """
+    Set a new password with the session from a reset link. Sent as that user,
+    so Supabase's own password rules apply.
+    """
+    try:
+        resp = requests.put(
+            f"{settings.supabase_url}/auth/v1/user",
+            headers={
+                "apikey": settings.supabase_key,
+                "Authorization": f"Bearer {credentials.credentials}",
+            },
+            json={"password": data.password},
+            timeout=10,
+        )
+    except requests.RequestException:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error sending reset email: {str(e)}"
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Authentication service unavailable"
         )
+    if resp.status_code in (401, 403):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "This reset link has expired. Request a new one.",
+        )
+    if resp.status_code >= 500:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Authentication service unavailable"
+        )
+    if not resp.ok:
+        raise HTTPException(
+            resp.status_code, resp.json().get("msg", "Could not update the password")
+        )
+    return MessageResponse(message="Password updated")
 
 
 @router.post("/resend-confirmation", response_model=MessageResponse)
-async def resend_confirmation(email: str):
-    """
-    Resend email confirmation link.
-    """
-    supabase = get_supabase()
-
+def resend_confirmation(data: EmailRequest):
+    """Resend email confirmation link."""
     try:
-        supabase.auth.resend(
-            type="signup",
-            email=email
-        )
-        return MessageResponse(message="Confirmation email sent. Please check your inbox.")
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error sending confirmation email: {str(e)}"
-        )
+        new_client().auth.resend({"type": "signup", "email": data.email})
+    except AuthError as e:
+        raise _auth_failure(e)
+    return MessageResponse(
+        message="Confirmation email sent. Please check your inbox."
+    )

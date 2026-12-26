@@ -18,7 +18,6 @@ class DimensionsMetrics(BaseModel):
 
 class CrossRefResponse(BaseModel):
     doi: str
-    full_text: Optional[str] = None
     download_url: Optional[str] = None
     authors_metrics: List[AuthorMetrics] = []
     dimensions_metrics: Optional[DimensionsMetrics] = None
@@ -26,7 +25,6 @@ class CrossRefResponse(BaseModel):
 
 class CrossRefState(TypedDict):
     doi: str
-    full_text: Optional[str]
     download_url: Optional[str]
     authors_metrics: List[Dict]
     dimensions_metrics: Optional[Dict]

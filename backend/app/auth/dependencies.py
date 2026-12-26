@@ -1,112 +1,85 @@
-# app/dependencies/auth.py
+from uuid import UUID
 
+import jwt
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import jwt
-from functools import lru_cache
-from app.config import get_settings, Settings
-from app.db.supabase import get_supabase
-import httpx
+from fastapi.security import HTTPAuthorizationCredentials
 
-# Dependencies
-security = HTTPBearer()
-settings: Settings = get_settings()
-JWKS_CACHE = None  # Cache the JWKs to avoid fetching each request
+from app.config import get_settings
+from app.db.supabase import get_supabase, security
 
-# -----------------------------
-# Fetch Supabase JWKs
-# -----------------------------
-async def get_jwks():
-    global JWKS_CACHE
-    if JWKS_CACHE is None:
-        async with httpx.AsyncClient() as client:
-            url = f"{settings.supabase_url}/auth/v1/.well-known/jwks.json"
-            resp = await client.get(url)
-            if resp.status_code != 200:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Could not fetch Supabase JWKs"
-                )
-            JWKS_CACHE = resp.json()
-    return JWKS_CACHE
+settings = get_settings()
 
-# -----------------------------
-# Get current user (verify JWT)
-# -----------------------------
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-):
-    token = credentials.credentials
-    jwks = await get_jwks()
+# Caches Supabase's signing keys and refetches them when they rotate
+jwks_client = jwt.PyJWKClient(
+    f"{settings.supabase_url}/auth/v1/.well-known/jwks.json"
+)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> dict:
+    """Verify the Supabase access token and return its user."""
     try:
-        # Verify ES256 token using Supabase JWKs
+        key = jwks_client.get_signing_key_from_jwt(credentials.credentials)
         payload = jwt.decode(
-            token,
-            jwks,
+            credentials.credentials,
+            key.key,
             algorithms=["ES256"],
-            audience="authenticated"
+            audience="authenticated",
+            options={"require": ["exp", "sub"]},
         )
-
-        user_id: str = payload.get("sub")
-        email: str = payload.get("email")
-        role: str = payload.get("role", "authenticated")
-
-        if not user_id or not email:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        return {
-            "id": user_id,
-            "email": email,
-            "role": role,
-            "payload": payload
-        }
-
-    except Exception as e:
+    except jwt.PyJWKClientConnectionError:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Token verification failed: {str(e)}",
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Authentication service unavailable"
+        )
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    return {"id": payload["sub"], "email": payload.get("email", "")}
 
-# -----------------------------
-# Get current user profile
-# -----------------------------
-async def get_current_user_profile(current_user: dict = Depends(get_current_user)):
-    """
-    Fetch the current user's profile from Supabase "profiles" table
-    """
-    supabase = get_supabase()
-    try:
-        response = (
-            supabase.table("profiles")
-            .select("*")
-            .eq("id", current_user["id"])
-            .single()
-            .execute()
-        )
 
-        if response.data:
-            return {
-                **response.data,
-                "email": current_user["email"],
-                "role": current_user["role"]
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="User profile not found"
-            )
-    except Exception as e:
-        if "404" in str(e).lower() or "not found" in str(e).lower():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="User profile not found"
-            )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error fetching user profile: {str(e)}"
-        )
+def require_project(supabase, project_id: UUID, user_id: str) -> dict:
+    """Return the project, or 404 when it is missing or someone else's."""
+    resp = (
+        supabase.table("projects")
+        .select("*")
+        .eq("project_id", str(project_id))
+        .eq("user_id", user_id)
+        .execute()
+    )
+    if not resp.data:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    return resp.data[0]
+
+
+def require_thread(supabase, thread_id: UUID, user_id: str) -> dict:
+    """Return the thread, or 404 when it is missing or someone else's."""
+    resp = (
+        supabase.table("thread")
+        .select("*, projects!inner(user_id)")
+        .eq("thread_id", str(thread_id))
+        .eq("projects.user_id", user_id)
+        .execute()
+    )
+    if not resp.data:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Thread not found")
+    return resp.data[0]
+
+
+def owned_project(
+    project_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    supabase=Depends(get_supabase),
+) -> dict:
+    return require_project(supabase, project_id, current_user["id"])
+
+
+def owned_thread(
+    thread_id: UUID,
+    current_user: dict = Depends(get_current_user),
+    supabase=Depends(get_supabase),
+) -> dict:
+    return require_thread(supabase, thread_id, current_user["id"])

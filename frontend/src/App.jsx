@@ -1,48 +1,47 @@
-import { Routes, Route } from "react-router-dom";
-
+import { lazy, Suspense, useEffect } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { GuestRoute, ProtectedRoute } from "./components/ProtectedRoute";
 import LandingPage from "./pages/landing/LandingPage";
-import Dashboard from "./pages/workspace/Dashboard";
-import Workstation from "./pages/workspace/Workstation";
-import LoginPage from "./components/login";
-import SignupPage from "./components/signup";
-import { ProtectedRoute } from "./components/ProtectedRoute";
+import {
+	ForgotPasswordPage,
+	LoginPage,
+	NotFoundPage,
+	ResetPasswordPage,
+	SignupPage,
+} from "./pages/auth/AuthPages";
 
-function App() {
+const loadDashboard = () => import("./pages/workspace/Dashboard");
+const loadWorkstation = () => import("./pages/workspace/Workstation");
+const Dashboard = lazy(loadDashboard);
+const Workstation = lazy(loadWorkstation);
+
+const app = (page) => (
+	<ProtectedRoute>
+		<Suspense>{page}</Suspense>
+	</ProtectedRoute>
+);
+
+export default function App() {
+	const onLanding = useLocation().pathname === "/";
+
+	// Past the landing page both app pages are likely next: have them ready.
+	// A failed download is tried again when its page opens.
+	useEffect(() => {
+		if (onLanding) return;
+		loadDashboard().catch(() => {});
+		loadWorkstation().catch(() => {});
+	}, [onLanding]);
+
 	return (
 		<Routes>
 			<Route path="/" element={<LandingPage />} />
-
-			{/* Auth Routes */}
-			<Route path="/auth/login" element={<LoginPage />} />
-			<Route path="/auth/signup" element={<SignupPage />} />
-
-			{/* Protected Routes */}
-			<Route
-				path="/dashboard"
-				element={
-					<ProtectedRoute>
-						<Dashboard />
-					</ProtectedRoute>
-				}
-			/>
-			<Route
-				path="/workspace"
-				element={
-					<ProtectedRoute>
-						<Workstation />
-					</ProtectedRoute>
-				}
-			/>
-			<Route
-				path="/workspace/:projectId"
-				element={
-					<ProtectedRoute>
-						<Workstation />
-					</ProtectedRoute>
-				}
-			/>
+			<Route path="/auth/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
+			<Route path="/auth/signup" element={<GuestRoute><SignupPage /></GuestRoute>} />
+			<Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+			<Route path="/auth/reset-password" element={<ResetPasswordPage />} />
+			<Route path="/dashboard" element={app(<Dashboard />)} />
+			<Route path="/workspace/:projectId" element={app(<Workstation />)} />
+			<Route path="*" element={<NotFoundPage />} />
 		</Routes>
 	);
 }
-
-export default App;

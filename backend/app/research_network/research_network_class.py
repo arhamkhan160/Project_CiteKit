@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 
 
@@ -34,6 +34,18 @@ class SemanticScholarPaperResponse(BaseModel):
     references_count: int = 0
     citations_count: int = 0
     error: Optional[str] = None
+
+class NetworkRequest(BaseModel):
+    paper_ids: List[str] = Field(min_length=1, max_length=50)
+
+
+class NetworkResponse(BaseModel):
+    """The papers around a set of papers, and [citing, cited] id pairs"""
+    success: bool
+    papers: List[PaperSummary] = []
+    links: List[List[str]] = []
+    error: Optional[str] = None
+
 
 class ReferenceDetailsResponse(BaseModel):
     """Response model for format_reference_response()"""

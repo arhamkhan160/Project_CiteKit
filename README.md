@@ -41,10 +41,9 @@
 | 🤖 **AI Agents** | LLM-powered agents for intelligent paper discovery |
 | 🔍 **Smart Search** | Multi-query expansion with context awareness |
 | 📊 **Citation Metrics** | Real-time citation data and impact metrics |
-| 💾 **Research Memory** | Thread-based conversation history with auto-summaries |
+| 💾 **Research Memory** | Thread-based conversation history used as search context |
 | 🔗 **Citation Mapping** | Graph-based citation network visualization |
 | 🔐 **Secure Auth** | JWT-based authentication with Supabase |
-| ⚡ **Real-time Updates** | Live paper streaming and instant results |
 
 ---
 
@@ -56,7 +55,7 @@
 │           (Chat Interface, Paper Display, Graph Viz)        │
 └──────────────────────┬──────────────────────────────────────┘
                        │
-                       │ HTTP/WebSocket
+                       │ HTTP
                        │
 ┌──────────────────────▼──────────────────────────────────────┐
 │                   Backend (FastAPI)                          │
@@ -97,7 +96,7 @@
 │                                                               │
 │  • Users & Auth      • Threads & Chat History              │
 │  • References        • Citation Networks                     │
-│  • Metrics           • Research Summaries                    │
+│  • Metrics           • Search Results                        │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -113,13 +112,13 @@ The Agent Pipeline is the intelligent core of CiteKit. It orchestrates multiple 
 
 **How It Works**:
 - Takes the user's natural language query
-- Considers previous research context (thread summary)
-- Generates 4-6 semantically related alternative queries
-- Each query expands on the original topic with methods, datasets, and domain-specific terms
+- Considers the last 3 queries of the thread, so follow-ups like "only for MRI" work
+- Generates up to 5 related keyword searches (3-6 keywords each)
+- Turns requests such as "since 2022" into a real publication-year filter
 
 **Key Features**:
 - **Context-Aware**: Uses previous queries to refine search strategy
-- **LLM-Powered**: Uses Groq Llama-3.3-70b for intelligent expansion
+- **LLM-Powered**: Uses DeepSeek or Groq, with automatic fallback between models
 - **Deduplication**: Removes duplicate queries automatically
 - **Graceful Fallback**: Defaults to original query if expansion fails
 
@@ -129,11 +128,10 @@ Input Query: "machine learning for drug discovery"
 Previous Context: "I've been researching AI applications in healthcare"
 
 Expanded Queries:
-1. Machine learning applications in computational drug discovery workflows
-2. Deep learning models for molecular property prediction and screening
-3. AI-driven approaches to therapeutic target identification
-4. Neural networks for ADMET prediction in drug development
-5. Ensemble learning methods in virtual drug screening
+1. deep learning drug discovery
+2. molecular property prediction neural networks
+3. therapeutic target identification machine learning
+4. virtual screening ensemble learning
 ```
 
 ---
@@ -144,32 +142,28 @@ Expanded Queries:
 
 **How It Works**:
 
-**Phase 1: Search** (Per Expanded Query)
-- Extracts key academic search terms from each query using LLM
-- Searches OpenAlex with extracted terms (~7 papers per query)
-- Collects results from all queries
+**Phase 1: Search**
+- Searches OpenAlex with the user's topic and all expanded queries in parallel
+- Also searches OpenAlex by meaning (semantic search, one call per search)
+- Adds similar papers from earlier searches, found with vectors in Supabase (pgvector)
+- Applies the year filter and skips retracted papers
 
-**Phase 2: Deduplicate & Rank**
-- Normalizes DOI identifiers across results
-- Counts DOI frequency across all queries
-  - Papers appearing in multiple queries rank higher (stronger relevance signal)
-  - Frequency counter provides evidence of topical relevance
-- Selects top 25 candidates for enrichment
+**Phase 2: Merge & Rank**
+- Joins versions of the same paper (preprint and published)
+- Merges the result lists with reciprocal rank fusion, plus a citation boost
+- Sends the best candidates to the critic (limits are at the top of `Librarian_agent.py`)
 
-**Phase 3: Enrich** (Parallel Processing)
-- Fetches full metadata from CrossRef and Semantic Scholar
-- Retrieves author metrics (h-index, publication count)
+**Phase 3: Enrich** (after the critic picks the final 5, in parallel)
 - Gets citation metrics from Dimensions API
-- Downloads full text URLs from CORE API
-- Uses local cache for previously fetched papers
+- Gets full-text links from CORE API
+- Reuses metrics saved in the last 30 days
 
 **Key Features**:
 - **Multi-Source Search**: Queries all expanded variations for comprehensive coverage
-- **Intelligent Deduplication**: Frequency-based ranking prioritizes multi-query results
-- **Parallel Enrichment**: Concurrently fetches metadata from 5+ APIs
+- **Intelligent Deduplication**: Papers found high up in several searches rank first
 - **Smart Caching**: Stores papers in Supabase to avoid redundant API calls
 
-**Output**: 25 ranked and enriched papers ready for critique
+**Output**: Ranked candidates ready for critique
 
 ---
 
@@ -178,26 +172,24 @@ Expanded Queries:
 **Purpose**: Evaluate papers for relevance to the original query and assign quality scores.
 
 **How It Works**:
-- Receives 25 candidate papers with full metadata
-- Evaluates each paper's relevance to the user's original query
-- Assigns a relevance score (0-100) with reasoning
-- Combines scores with appearance frequency for final ranking
+- Receives the candidate papers with shortened abstracts
+- Grades each one on a fixed scale, and hides unrelated papers
+- Breaks ties by search order
 
-**Scoring Formula**:
-```
-Final Score = (Critic Score × 0.7) + (Normalized Frequency × 0.3)
-```
-
-- **Critic Score** (70%): LLM-based relevance evaluation
-- **Frequency Score** (30%): How many expanded queries matched this paper
+| Grade | Meaning | Score shown |
+|---|---|---|
+| 3 | Same main subject, and meets every condition | 100 |
+| 2 | Same main subject, but misses a condition or detail | 67 |
+| 1 | Shares only the field or only the method | 33 |
+| 0 | Unrelated | hidden |
 
 **Key Features**:
-- **LLM Evaluation**: Uses Groq for nuanced relevance assessment
 - **Explainability**: Provides reasoning for each score
-- **Hybrid Ranking**: Combines relevance with discovery frequency
-- **Top-N Filtering**: Returns top 5 papers to frontend
+- **Graceful Fallback**: If no model answers in time, papers keep their search order and the app says that ranking was unavailable
 
-**Output**: 5 highly relevant, scored papers with reasoning
+**Measuring quality**: `backend/eval/run.py` checks whether known papers come back for 30 topics. Run it before and after changing prompts, models or ranking settings.
+
+**Output**: Up to 5 relevant, scored papers with reasoning
 
 ---
 
@@ -209,7 +201,7 @@ Final Score = (Critic Score × 0.7) + (Normalized Frequency × 0.3)
 
 **CORE API** (Full Text & Download URLs)
 - Searches CORE's open access repository
-- Returns full text and download URLs when available
+- Returns a full-text link when available
 - Enables direct paper access
 
 **OpenAlex API** (Author Metrics)
@@ -235,6 +227,32 @@ Final Score = (Critic Score × 0.7) + (Normalized Frequency × 0.3)
 - **Comprehensive Metrics**: Collects data from 4+ sources
 
 **Output**: Fully enriched papers with metadata, metrics, and download URLs
+
+---
+
+### 5. Reader Agent (Questions About a Full Paper)
+
+**Purpose**: Answer a question from the text of one paper (`POST /papers/ask`, or "Ask this paper" in the app).
+
+- On the first question, downloads the open-access PDF, splits it into passages and stores them with vectors in Supabase
+- Gives the 6 closest passages and the abstract to the model
+- Shows only quotes that really occur in the paper, with the PDF page, and warns when there is none
+- Uses the abstract alone, and says so, when no PDF can be read. Many publishers refuse automatic downloads
+
+---
+
+### 6. Reviewer and Checker Agents (Literature Review)
+
+**Purpose**: Compare up to 8 saved papers of a project (`POST /projects/{id}/review`, or "Review papers" in the app).
+
+- The reviewer writes statements with their source papers
+- The checker, a separate model call, removes statements the abstracts do not support
+
+---
+
+### Embedding Model
+
+Vectors come from `bge-small-en-v1.5`, which runs on the server's CPU. It is downloaded once (133 MB), and no text is sent to another service. `backend/train/finetune.py` can fine-tune it. The first attempts gave no reliable gain on real questions, so the app uses the original.
 
 ---
 
@@ -283,13 +301,11 @@ Selected Paper
 | **H-Index** | Author's productivity & impact metric | OpenAlex |
 
 #### 5. **Interactive Visualization**
-Frontend graph visualization includes:
-- 🔵 **Node Colors**: Paper relevance or impact level
-- 🔗 **Edge Thickness**: Citation strength (count)
-- 📍 **Node Size**: Citation count
-- 🎯 **Zoom/Pan**: Explore large networks
-- ⬆️ **Hover Info**: Paper details on mouse-over
-- 🔍 **Search**: Find papers in graph
+The citation map of a paper shows:
+- **Yellow dot**: the opened paper; grey dots are the papers it cites, or the papers citing it
+- **Hover**: title, first author and year
+- **Click**: abstract and citation count, with a button to save the paper
+- **Zoom and drag**, plus the same papers as a list for keyboards and screen readers
 
 #### 6. **Storage & Caching**
 ```
@@ -322,6 +338,8 @@ project_citekit/
 │   │   │   ├── query_expansion_agent.py
 │   │   │   ├── critic_agent.py        # Evaluation & scoring
 │   │   │   ├── cross__ref_agent.py    # Metadata enrichment
+│   │   │   ├── reader_agent.py        # Questions about a full paper
+│   │   │   ├── reviewer_agent.py      # Literature review and its checker
 │   │   │   └── secretary_agent.py     # Research summarization
 │   │   │
 │   │   ├── chat/                      # Chat & research interface
@@ -334,7 +352,10 @@ project_citekit/
 │   │   │   └── research_network_agent.py
 │   │   │
 │   │   ├── services/
-│   │   │   └── summary.py             # Thread summarization
+│   │   │   ├── llm.py                 # Language model calls with fallback
+│   │   │   ├── embeddings.py          # Local text vectors
+│   │   │   ├── vector_store.py        # Vectors in Supabase
+│   │   │   └── pdf.py                 # Open-access PDF download and text
 │   │   │
 │   │   ├── schemas/                   # Pydantic models
 │   │   │   ├── chat.py
@@ -350,22 +371,21 @@ project_citekit/
 │
 ├── frontend/
 │   ├── src/
+│   │   ├── api.js                     # API client and session refresh
+│   │   ├── index.css                  # Colours, type and motion
 │   │   ├── components/
-│   │   │   ├── ai/
-│   │   │   │   ├── prompt-input.jsx   # Chat interface
-│   │   │   │   └── research-graph.jsx # Citation visualization
-│   │   │   └── workspace/
-│   │   │
-│   │   ├── pages/
-│   │   │   ├── Dashboard.jsx
-│   │   │   ├── Workspace.jsx
-│   │   │   └── Auth.jsx
-│   │   │
-│   │   └── hooks/
-│   │       └── useView.js             # State management
+│   │   │   ├── search-chat.jsx        # Search and ranked results
+│   │   │   ├── paper-details.jsx      # One paper: ask, save, abstract
+│   │   │   ├── citation-graph.jsx     # Citation map
+│   │   │   ├── saved-papers-panel.jsx # Saved papers, BibTeX, review
+│   │   │   └── ui/                    # Shared primitives
+│   │   └── pages/
+│   │       ├── landing/               # Landing page and its 3D scene
+│   │       ├── auth/
+│   │       └── workspace/
 │   │
 │   ├── package.json
-│   ├── .env.local.example
+│   ├── .env.example
 │   └── README.md
 │
 └── README.md (this file)
@@ -406,27 +426,19 @@ pip install -r requirements.txt
 
 #### 2. Configure Backend Environment
 
-Create `backend/.env`:
-
-```env
-# Supabase Configuration
-SUPABASE_URL=https://your-project-id.supabase.co
-SUPABASE_KEY=your_supabase_anon_key
-SUPABASE_JWT_SECRET=your_supabase_jwt_secret
-
-# AI & LLM Configuration
-GROQ_API_KEY=your_groq_api_key
-
-# API Keys for Data Sources
-CORE_API_KEY=your_core_api_key                    # Optional
-OPENALES_API_KEY=your_openales_key               # Optional
-
-# Server Configuration
-APP_URL=http://localhost:8000
-FRONTEND_URL=http://localhost:5173
+```bash
+cp .env.example .env   # Windows: copy .env.example .env
 ```
 
-#### 3. Start Backend Server
+Then fill in `.env`. The comments in the file say where to find each value.
+
+⚠️ `SUPABASE_SERVICE_ROLE_KEY` bypasses all database security. Never commit it or use it in the frontend.
+
+#### 3. Set Up the Database
+
+Run [`backend/migration.sql`](backend/migration.sql) in **Supabase Dashboard → SQL Editor**. It sets up a new project or upgrades an existing one. It replaces every row-level security policy on CiteKit's tables.
+
+#### 4. Start Backend Server
 
 ```bash
 uvicorn app.main:app --reload --port 8000
@@ -435,14 +447,14 @@ uvicorn app.main:app --reload --port 8000
 ✅ Backend running: http://localhost:8000
 📚 API Docs: http://localhost:8000/docs
 
-#### 4. Frontend Setup
+#### 5. Frontend Setup
 
 ```bash
 cd ../frontend
 npm install
 ```
 
-#### 5. Configure Frontend Environment
+#### 6. Configure Frontend Environment
 
 Create `frontend/.env.local`:
 
@@ -450,7 +462,7 @@ Create `frontend/.env.local`:
 VITE_API_URL=http://localhost:8000
 ```
 
-#### 6. Start Frontend Server
+#### 7. Start Frontend Server
 
 ```bash
 npm run dev
@@ -470,11 +482,15 @@ npm run dev
 |----------|----------|-------------|---------|
 | `SUPABASE_URL` | ✅ | Supabase project URL | `https://xxx.supabase.co` |
 | `SUPABASE_KEY` | ✅ | Supabase anonymous key | `eyJhbGc...` |
-| `SUPABASE_JWT_SECRET` | ✅ | JWT secret for token verification | `super-secret-key` |
-| `GROQ_API_KEY` | ✅ | Groq LLM API key | `gsk_...` |
-| `CORE_API_KEY` | ❌ | CORE full-text search API | `https://api.core.ac.uk` |
-| `APP_URL` | ✅ | Backend base URL | `http://localhost:8000` |
-| `FRONTEND_URL` | ✅ | Frontend URL for CORS | `http://localhost:5173` |
+| `SUPABASE_SERVICE_ROLE_KEY` | ✅ | Secret server key: writes shared paper data, deletes accounts | `eyJhbGc...` |
+| `GROQ_API_KEY` | ✅* | Groq LLM API key. Free, but its limits allow only about 1-2 searches per minute | `gsk_...` |
+| `DEEPSEEK_API_KEY` | ✅* | DeepSeek LLM API key (paid). Used before Groq when set | `sk-...` |
+| `GROQ_MODEL`, `GROQ_FALLBACK_MODEL`, `DEEPSEEK_MODEL` | ❌ | Model names | `openai/gpt-oss-120b` |
+| `OPENALEX_API_KEY` | ❌ | Recommended: without it, search has a very small daily quota | |
+| `CORE_API_KEY` | ❌ | CORE full-text links | |
+| `FRONTEND_URL` | ❌ | Frontend URL for CORS and password reset links | `http://localhost:5173` |
+
+\* At least one of the two.
 
 #### Frontend Variables
 
@@ -563,6 +579,14 @@ GET /chat/{thread_id}
 
 Returns full chat history with all results for a thread.
 
+### Citation Export
+
+```bash
+GET /projects/{project_id}/export
+```
+
+Downloads the project's saved papers as a BibTeX file.
+
 ### Thread Endpoints
 
 #### Create Thread
@@ -585,7 +609,7 @@ POST /threads/
 GET /threads/project/{project_id}?page=1
 ```
 
-Returns paginated threads (3 per page).
+Returns paginated threads (20 per page).
 
 #### Get Thread Details
 
@@ -596,6 +620,8 @@ GET /threads/{thread_id}
 ---
 
 ## 🧪 Testing the System
+
+Automated backend tests need no keys or database: run `pytest` in `backend/`.
 
 ### 1. Test Chat & Agent Pipeline
 
@@ -642,7 +668,7 @@ Open http://localhost:8000/docs (Swagger UI) to see:
 
 | Issue | Solution |
 |-------|----------|
-| "Invalid JWT" error | Verify `SUPABASE_JWT_SECRET` matches Supabase settings |
+| "Invalid or expired token" error | Log in again; check `SUPABASE_URL`, and that the project uses ES256 signing keys |
 | "Groq API error" | Check `GROQ_API_KEY` is valid and has quota |
 | "Supabase connection failed" | Verify `SUPABASE_URL` and `SUPABASE_KEY` are correct |
 | "CORS error from frontend" | Ensure `FRONTEND_URL` matches frontend origin in env |
@@ -694,7 +720,7 @@ We welcome contributions! Please:
 - [ ] Paper full-text search with chunking
 - [ ] Collaborative research projects
 - [ ] Paper annotation & highlighting
-- [ ] Export to BibTeX/Zotero
+- [x] Export to BibTeX
 - [ ] Research paper PDF mining
 - [ ] Multi-language support
 - [ ] Mobile app (React Native)

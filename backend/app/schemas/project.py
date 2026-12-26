@@ -1,6 +1,13 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional
+import re
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+from app.services.doi import normalize_doi
+from typing import Annotated, List, Optional
 from datetime import datetime
+
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
 class ReferenceBase(BaseModel):
@@ -8,9 +15,16 @@ class ReferenceBase(BaseModel):
     title: str
     author: Optional[str] = None
     abstract: Optional[str] = None
+    year: Optional[int] = None
 
 class ReferenceCreate(ReferenceBase):
-    pass
+    @field_validator("doi")
+    @classmethod
+    def valid_doi(cls, value: str) -> str:
+        doi = normalize_doi(value)
+        if not re.fullmatch(r"10\.\d+(\.\d+)*/\S+", doi):
+            raise ValueError("Not a valid DOI")
+        return doi
 
 class ReferenceResponse(ReferenceBase):
     add_time: Optional[datetime] = None
@@ -23,12 +37,13 @@ class ProjectBase(BaseModel):
     title: str
     description: Optional[str] = None
 
-class ProjectCreate(ProjectBase):
-    pass  # user_id comes from JWT
+class ProjectCreate(BaseModel):
+    title: Title  # user_id comes from JWT
+    description: Optional[Notes] = None
 
 class ProjectUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: Optional[Title] = None
+    description: Optional[Notes] = None
 
 class ProjectResponse(ProjectBase):
     project_id: str
@@ -41,10 +56,6 @@ class ProjectResponse(ProjectBase):
         from_attributes = True
 
 
-class MessageResponse(BaseModel): 
-    message: str
-
-
 class ProjectSummary(BaseModel):
     project_id: str
     title: str
@@ -53,16 +64,3 @@ class ProjectSummary(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-SQL_CREATE_PROJECTS = """
-CREATE TABLE IF NOT EXISTS public.projects (
-    project_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    description TEXT,
-    summary TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-"""

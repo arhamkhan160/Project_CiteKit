@@ -1,20 +1,19 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 
-export const ProtectedRoute = ({ children }) => {
-	const { isAuthenticated, loading } = useAuth();
+export function ProtectedRoute({ children }) {
+	const { user } = useAuth();
+	const from = useLocation();
+	return user ? (
+		children
+	) : (
+		<Navigate to="/auth/login" replace state={{ from }} />
+	);
+}
 
-	if (loading) {
-		return (
-			<div className="flex items-center justify-center min-h-screen">
-				<div className="text-lg">Loading...</div>
-			</div>
-		);
-	}
-
-	if (!isAuthenticated) {
-		return <Navigate to="/auth/login" replace />;
-	}
-
-	return children;
-};
+// Log in and sign up. Once signed in, on to the page that was asked for.
+export function GuestRoute({ children }) {
+	const { user } = useAuth();
+	const { state } = useLocation();
+	return user ? <Navigate to={state?.from ?? "/dashboard"} replace /> : children;
+}

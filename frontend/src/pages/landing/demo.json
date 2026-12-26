@@ -1,0 +1,146 @@
+{
+	"question": "How does poor sleep affect memory in older adults, since 2020?",
+	"seconds": 9.6,
+	"date": "26 December 2026",
+	"terms": [
+		"poor sleep and memory in older adults",
+		"sleep deprivation memory older adults",
+		"poor sleep cognitive decline aging",
+		"sleep quality episodic memory seniors",
+		"insomnia memory impairment elderly",
+		"Sleep and Memory in Older Adults: A Systematic Review",
+		"Impact of Sleep Quality on Episodic Memory in Aging"
+	],
+	"results": [
+		{
+			"title": "A systematic review and meta-analysis of individual differences in naturalistic sleep quality and episodic memory performance in young and older adults",
+			"year": 2021,
+			"author": "Emily Hokett, Aditi Arunmozhi, Jessica Campbell, Paul Verhaeghen, Audrey Duarte",
+			"doi": "10.1016/j.neubiorev.2021.05.010",
+			"score": 100,
+			"critic_reasoning": "Reviews sleep quality and episodic memory in older adults.",
+			"dimensions_metrics": {
+				"times_cited": 67
+			}
+		},
+		{
+			"title": "Association of Poor Sleep Efficiency With Decreased Executive Function and Impaired Episodic Memory in Older Adults",
+			"year": 2025,
+			"author": "Akanksha Singh, Rishabh Soni, Gauri Shankar Kaloiya, Avinash Chakrawarty, Manjari Tripathi, Ratna Sharma, Nasreen Akhtar",
+			"doi": "10.7759/cureus.90061",
+			"score": 100,
+			"critic_reasoning": "Links poor sleep efficiency to impaired episodic memory in older adults.",
+			"dimensions_metrics": {
+				"times_cited": 5
+			}
+		},
+		{
+			"title": "Sleep quality and memory function in healthy ageing",
+			"year": 2021,
+			"author": "T. Cruz, L. García, M.A. Álvarez, Antonio L. Manzanero",
+			"doi": "10.1016/j.nrleng.2018.10.024",
+			"score": 100,
+			"critic_reasoning": "Finds association between sleep quality and memory in healthy older adults.",
+			"dimensions_metrics": {
+				"times_cited": 24
+			}
+		},
+		{
+			"title": "Sleep-Dependent Memory in Older People With and Without MCI: The Relevance of Sleep Microarchitecture, OSA, Hippocampal Subfields, and Episodic Memory",
+			"year": 2021,
+			"author": "Aaron Kin Fu Lam, Carla Haroutonian, Lucinda Rachel Grummitt, Catriona Ireland, Ronald R. Grunstein, Shantel Leigh Duffy, Angela L. D'Rozario, Sharon Linda Naismith",
+			"doi": "10.1093/cercor/bhaa406",
+			"score": 67,
+			"critic_reasoning": "Examines sleep-dependent memory in older adults with MCI, not general poor sleep.",
+			"dimensions_metrics": {
+				"times_cited": 53
+			}
+		},
+		{
+			"title": "The Interactive Role of Sleep and Circadian Rhythms in Episodic Memory in Older Adults",
+			"year": 2023,
+			"author": "Elyse J Carlson, Kristine A. Wilckens, Mark E. Wheeler",
+			"doi": "10.1093/gerona/glad112",
+			"score": 67,
+			"critic_reasoning": "Discusses sleep and circadian effects on episodic memory in older adults.",
+			"dimensions_metrics": {
+				"times_cited": 14
+			}
+		}
+	],
+	"answer": {
+		"question": "What hardware was used for training, and how long did it take?",
+		"answer": "The models were trained on a single machine with 8 NVIDIA P100 GPUs. The base model took about 12 hours (100,000 steps) and the big model took about 3.5 days (300,000 steps).",
+		"found": true,
+		"verified": true,
+		"source": "full_text",
+		"quotes": [
+			{
+				"quote": "We trained our models on one machine with 8 NVIDIA P100 GPUs.",
+				"page": 7
+			},
+			{
+				"quote": "We trained the base models for a total of 100,000 steps or 12 hours.",
+				"page": 7
+			},
+			{
+				"quote": "The big models were trained for 300,000 steps (3.5 days).",
+				"page": 7
+			}
+		]
+	},
+	"review": {
+		"checked": true,
+		"statements": [
+			{
+				"section": "Shared findings",
+				"text": "Poorer subjective sleep quality is associated with reduced episodic memory performance in older adults",
+				"papers": [
+					1,
+					2
+				]
+			},
+			{
+				"section": "Shared findings",
+				"text": "Sleep efficiency and latency are linked to cognitive outcomes in aging populations",
+				"papers": [
+					1,
+					2
+				]
+			},
+			{
+				"section": "Methods",
+				"text": "Paper 1 used a cross-sectional design with self-report sleep questionnaires and culturally validated cognitive tools, whereas Paper 2 employed digital memory tests alongside the same sleep questionnaire",
+				"papers": [
+					1,
+					2
+				]
+			},
+			{
+				"section": "Open questions",
+				"text": "The interactive effects of circadian rhythm alterations and sleep disturbances on episodic memory in older adults remain insufficiently explored",
+				"papers": [
+					4
+				]
+			}
+		],
+		"papers": [
+			{
+				"doi": "10.7759/cureus.90061",
+				"title": "Association of Poor Sleep Efficiency With Decreased Executive Function and Impaired Episodic Memory in Older Adults"
+			},
+			{
+				"doi": "10.1016/j.nrleng.2018.10.024",
+				"title": "Sleep quality and memory function in healthy ageing"
+			},
+			{
+				"doi": "10.1093/cercor/bhaa406",
+				"title": "Sleep-Dependent Memory in Older People With and Without MCI: The Relevance of Sleep Microarchitecture, OSA, Hippocampal Subfields, and Episodic Memory"
+			},
+			{
+				"doi": "10.1093/gerona/glad112",
+				"title": "The Interactive Role of Sleep and Circadian Rhythms in Episodic Memory in Older Adults"
+			}
+		]
+	}
+}

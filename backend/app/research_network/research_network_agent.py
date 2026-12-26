@@ -1,7 +1,11 @@
-import requests
-import httpx
+import time
 import urllib.parse
-from typing import Dict, List, Optional, Any
+from functools import lru_cache
+from typing import Any, Dict, List, Optional
+
+import requests
+
+from app.services.doi import normalize_doi
 
 SEMANTIC_SCHOLAR_BASE_URL = "https://api.semanticscholar.org/graph/v1"
 
@@ -13,22 +17,15 @@ PAPER_FIELDS = [
     "citations.authors", "citations.externalIds", "citations.venue"
 ]
 
+SHARED_PAPERS = 60
+PAPERS_PER_NETWORK = 6
+ATTEMPTS = 6
+
 REFERENCE_FIELDS = [
     "paperId", "title", "authors", "year", "abstract", "venue", "externalIds",
     "isOpenAccess", "citationCount", "referenceCount",
     "influentialCitationCount", "publicationVenue"
 ]
-
-
-def clean_doi(doi: str) -> str:
-    """Normalize DOI by stripping common prefixes."""
-    return (
-        doi.replace("https://doi.org/", "")
-           .replace("http://doi.org/", "")
-           .replace("doi.org/", "")
-           .replace("DOI:", "")
-           .strip()
-    )
 
 
 def parse_authors(authors: Optional[List[Dict]]) -> Optional[List[Dict]]:
@@ -43,81 +40,96 @@ def parse_authors(authors: Optional[List[Dict]]) -> Optional[List[Dict]]:
         for author in authors
     ]
 
-def _handle_response(response: requests.Response, identifier: str) -> Dict[str, Any]:
-    """Shared response handler for sync requests."""
-    if response.status_code == 200:
-        return {"success": True, "data": response.json(), "error": None}
-    if response.status_code == 404:
-        return {"success": False, "data": None, "error": f"Paper not found: {identifier}"}
-    return {
-        "success": False,
-        "data": None,
-        "error": f"Semantic Scholar error {response.status_code}: {response.text[:200]}"
-    }
+class SemanticScholarError(Exception):
+    pass
 
 
-def _handle_httpx_response(response: httpx.Response, identifier: str) -> Dict[str, Any]:
-    """Shared response handler for async httpx requests."""
+# ponytail: kept until the server restarts; citations change slowly
+@lru_cache(maxsize=64)
+def _fetch(path: str, fields: str, paper_ids: tuple = ()) -> Any:
+    """One request, repeated while the public API answers 429, as it often does."""
+    url = f"{SEMANTIC_SCHOLAR_BASE_URL}/{path}"
+    for attempt in range(ATTEMPTS):
+        if attempt:
+            time.sleep(2)
+        if paper_ids:
+            response = requests.post(url, params={"fields": fields}, json={"ids": list(paper_ids)}, timeout=20)
+        else:
+            response = requests.get(url, params={"fields": fields}, timeout=15)
+        if response.status_code != 429:
+            break
     if response.status_code == 200:
-        return {"success": True, "data": response.json(), "error": None}
+        return response.json()
     if response.status_code == 404:
-        return {"success": False, "data": None, "error": f"Paper not found: {identifier}"}
-    return {
-        "success": False,
-        "data": None,
-        "error": f"Semantic Scholar error {response.status_code}: {response.text[:200]}"
-    }
+        raise SemanticScholarError("Paper not found")
+    raise SemanticScholarError(f"Semantic Scholar error {response.status_code}")
+
+
+def _result(*request) -> Dict[str, Any]:
+    try:
+        return {"success": True, "data": _fetch(*request), "error": None}
+    except SemanticScholarError as e:
+        error = str(e)
+    except requests.exceptions.Timeout:
+        error = "Semantic Scholar request timed out"
+    except Exception as e:
+        error = f"Semantic Scholar request failed: {type(e).__name__}"
+    return {"success": False, "data": None, "error": error}
+
 
 def fetch_paper_by_doi(doi: str) -> Dict[str, Any]:
     """Fetch paper data from Semantic Scholar using DOI (sync)."""
-    try:
-        clean = clean_doi(doi)
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{urllib.parse.quote(clean, safe='/')}"
-        response = requests.get(url, params={"fields": ",".join(PAPER_FIELDS)}, timeout=15)
-        return _handle_response(response, f"DOI: {clean}")
-    except requests.exceptions.Timeout:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
+    path = urllib.parse.quote(normalize_doi(doi), safe="/")
+    return _result(f"paper/{path}", ",".join(PAPER_FIELDS))
 
 
 def fetch_reference_details(paper_id: str) -> Dict[str, Any]:
     """Fetch detailed information for a paper by Semantic Scholar ID (sync)."""
-    try:
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{paper_id}"
-        response = requests.get(url, params={"fields": ",".join(REFERENCE_FIELDS)}, timeout=15)
-        return _handle_response(response, f"ID: {paper_id}")
-    except requests.exceptions.Timeout:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
-    
-
-async def fetch_paper_by_doi_async(doi: str) -> Dict[str, Any]:
-    """Fetch paper data from Semantic Scholar using DOI (async)."""
-    try:
-        clean = clean_doi(doi)
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{urllib.parse.quote(clean, safe='/')}"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params={"fields": ",".join(PAPER_FIELDS)}, timeout=15)
-        return _handle_httpx_response(response, f"DOI: {clean}")
-    except httpx.TimeoutException:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
+    return _result(f"paper/{urllib.parse.quote(paper_id, safe='')}", ",".join(REFERENCE_FIELDS))
 
 
-async def fetch_reference_details_async(paper_id: str) -> Dict[str, Any]:
-    """Fetch detailed information for a paper by Semantic Scholar ID (async)."""
-    try:
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{paper_id}"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params={"fields": ",".join(REFERENCE_FIELDS)}, timeout=15)
-        return _handle_httpx_response(response, f"ID: {paper_id}")
-    except httpx.TimeoutException:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
+def fetch_network(paper_ids: List[str]) -> Dict[str, Any]:
+    """Fetch what each of these papers cites, in one request."""
+    fields = "references.paperId,references.title,references.year,references.citationCount"
+    return _result("paper/batch", fields, tuple(paper_ids))
+
+
+def format_network(paper_ids: List[str], api_response: List[Optional[Dict]]) -> Dict[str, Any]:
+    """The links between these papers, and the papers that form a network around each.
+
+    Kept: papers cited by several of them (they join the networks) and the most
+    cited few of the others.
+    """
+    given = set(paper_ids)
+    info: Dict[str, Dict] = {}
+    cited_by: Dict[str, List[str]] = {}
+    links = []
+    for paper_id, paper in zip(paper_ids, api_response):
+        for ref in {r["paperId"]: r for r in (paper or {}).get("references") or [] if r.get("paperId")}.values():
+            if ref["paperId"] == paper_id:
+                continue
+            if ref["paperId"] in given:
+                links.append([paper_id, ref["paperId"]])
+            elif ref.get("title"):
+                info[ref["paperId"]] = ref
+                cited_by.setdefault(ref["paperId"], []).append(paper_id)
+
+    by_citations = sorted(info, key=lambda p: info[p].get("citationCount") or 0, reverse=True)
+    kept = [p for p in by_citations if len(cited_by[p]) > 1][:SHARED_PAPERS]
+    own: Dict[str, int] = {}
+    for paper_id in by_citations:
+        if len(cited_by[paper_id]) > 1:
+            continue
+        owner = cited_by[paper_id][0]
+        if own.get(owner, 0) < PAPERS_PER_NETWORK:
+            own[owner] = own.get(owner, 0) + 1
+            kept.append(paper_id)
+
+    links += [[source, p] for p in kept for source in cited_by[p]]
+    return {
+        "papers": [{"paper_id": p, "title": info[p]["title"], "year": info[p].get("year")} for p in kept],
+        "links": links,
+    }
 
 
 def format_paper_response(api_response: Dict) -> Dict[str, Any]:

@@ -1,5 +1,7 @@
 import logging
 
+from urllib.parse import urlsplit
+
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -41,7 +43,8 @@ async def hide_unexpected_errors(request: Request, call_next):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url.rstrip("/")],
+    # Browsers send only scheme and host, also when the site is in a subfolder
+    allow_origins=["{0.scheme}://{0.netloc}".format(urlsplit(settings.frontend_url))],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

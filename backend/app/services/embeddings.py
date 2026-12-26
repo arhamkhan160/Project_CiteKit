@@ -17,7 +17,7 @@ MODEL_NAME = "citekit-embed-1" if TUNED.exists() else "bge-small-en-v1.5"
 
 QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 MAX_TOKENS = 384
-BATCH = 16
+BATCH = 4  # with 16, memory use passes the 512 MB of small servers
 
 _lock = threading.Lock()
 
@@ -36,8 +36,10 @@ def _load():
     tokenizer = Tokenizer.from_file(str(vocabulary))
     tokenizer.enable_truncation(MAX_TOKENS)
     tokenizer.enable_padding()
+    options = onnxruntime.SessionOptions()
+    options.enable_cpu_mem_arena = False  # gives memory back after each batch
     session = onnxruntime.InferenceSession(
-        str(model), providers=["CPUExecutionProvider"]
+        str(model), options, providers=["CPUExecutionProvider"]
     )
     return tokenizer, session
 

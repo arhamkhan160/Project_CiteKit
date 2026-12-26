@@ -35,7 +35,7 @@ export const AuthProvider = ({ children }) => {
 	const logout = async () => {
 		await authAPI.logout().catch(() => {}); // signed out here either way
 		clearSession();
-		window.location.href = "/"; // a full load, so nothing of this user stays
+		window.location.href = import.meta.env.BASE_URL; // a full load, so nothing of this user stays
 	};
 
 	const renameUser = (name) => {

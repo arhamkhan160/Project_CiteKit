@@ -71,7 +71,7 @@ api.interceptors.response.use(
 			// Keep the session when the server is only unreachable or busy
 			if (refreshError.response?.status === 401) {
 				clearSession();
-				window.location.href = "/auth/login";
+				window.location.href = `${import.meta.env.BASE_URL}auth/login`;
 			}
 			return Promise.reject(error);
 		}

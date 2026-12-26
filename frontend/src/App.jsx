@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import api from "./api";
 import { GuestRoute, ProtectedRoute } from "./components/ProtectedRoute";
 import LandingPage from "./pages/landing/LandingPage";
 import {
@@ -23,6 +24,11 @@ const app = (page) => (
 
 export default function App() {
 	const onLanding = useLocation().pathname === "/";
+
+	// A free server sleeps when unused: wake it before the visitor needs it
+	useEffect(() => {
+		api.get("/health").catch(() => {});
+	}, []);
 
 	// Past the landing page both app pages are likely next: have them ready.
 	// A failed download is tried again when its page opens.

@@ -1,0 +1,31 @@
+# Render Blueprint for the API. The website is published by
+# .github/workflows/pages.yml. Render asks for the values marked sync: false.
+services:
+  - type: web
+    name: citekit-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    # The embedding model is stored with the build, not downloaded at each start
+    buildCommand: pip install -r requirements.txt && python -c "from app.services.embeddings import embed_query; embed_query('ready')"
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.6"
+      - key: HF_HOME
+        value: /opt/render/project/src/backend/.hf
+      - key: FRONTEND_URL
+        value: https://arhamkhan160.github.io/Project_CiteKit
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENALEX_API_KEY
+        sync: false
+      - key: CORE_API_KEY
+        sync: false

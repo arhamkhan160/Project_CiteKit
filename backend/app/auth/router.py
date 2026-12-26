@@ -145,7 +145,7 @@ def reset_password(data: EmailRequest):
     try:
         new_client().auth.reset_password_for_email(
             data.email,
-            options={"redirect_to": f"{settings.frontend_url}/auth/reset-password"},
+            options={"redirect_to": f"{settings.frontend_url.rstrip('/')}/auth/reset-password"},
         )
     except AuthError as e:
         raise _auth_failure(e)

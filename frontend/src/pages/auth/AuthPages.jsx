@@ -43,16 +43,20 @@ function Field({ label, aside, ...props }) {
 function AuthForm({ onSubmit, action, busyLabel, fallback, children }) {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [slow, setSlow] = useState(false);
 
 	const handleSubmit = async (e) => {
 		e.preventDefault();
 		setError("");
 		setBusy(true);
+		const timer = setTimeout(() => setSlow(true), 4000);
 		try {
 			await onSubmit(Object.fromEntries(new FormData(e.currentTarget)));
 		} catch (err) {
 			setError(err.isAxiosError ? errorMessage(err, fallback) : err.message);
 		} finally {
+			clearTimeout(timer);
+			setSlow(false);
 			setBusy(false);
 		}
 	};
@@ -61,6 +65,11 @@ function AuthForm({ onSubmit, action, busyLabel, fallback, children }) {
 		<form onSubmit={handleSubmit} className="space-y-4">
 			{children}
 			<ErrorNote>{error}</ErrorNote>
+			{slow && (
+				<p role="status" className="text-sm text-muted-foreground">
+					The server is starting. This can take a minute.
+				</p>
+			)}
 			<Button type="submit" className="h-10 w-full" disabled={busy}>
 				{busy ? busyLabel : action}
 			</Button>

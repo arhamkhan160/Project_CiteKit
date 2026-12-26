@@ -1,4 +1,7 @@
-from pydantic import BaseModel, Field
+import re
+from pydantic import BaseModel, Field, field_validator
+
+from app.services.doi import normalize_doi
 from typing import List, Optional
 from datetime import datetime
 
@@ -8,9 +11,16 @@ class ReferenceBase(BaseModel):
     title: str
     author: Optional[str] = None
     abstract: Optional[str] = None
+    year: Optional[int] = None
 
 class ReferenceCreate(ReferenceBase):
-    pass
+    @field_validator("doi")
+    @classmethod
+    def valid_doi(cls, value: str) -> str:
+        doi = normalize_doi(value)
+        if not re.fullmatch(r"10\.\d+(\.\d+)*/\S+", doi):
+            raise ValueError("Not a valid DOI")
+        return doi
 
 class ReferenceResponse(ReferenceBase):
     add_time: Optional[datetime] = None
@@ -41,10 +51,6 @@ class ProjectResponse(ProjectBase):
         from_attributes = True
 
 
-class MessageResponse(BaseModel): 
-    message: str
-
-
 class ProjectSummary(BaseModel):
     project_id: str
     title: str
@@ -53,16 +59,3 @@ class ProjectSummary(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-SQL_CREATE_PROJECTS = """
-CREATE TABLE IF NOT EXISTS public.projects (
-    project_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    description TEXT,
-    summary TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-"""

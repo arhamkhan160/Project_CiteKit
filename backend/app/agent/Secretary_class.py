@@ -1,5 +1,6 @@
-from pydantic import BaseModel
-from typing import Optional, List, Dict, Union
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
 
 
 # -------- Zotero Models -------- #
@@ -13,7 +14,7 @@ class ZoteroSyncRequest(BaseModel):
     year: Optional[int] = None
     tags: Optional[List[str]] = None
     zotero_api_token: str
-    user_zotero_id: str
+    user_zotero_id: str = Field(pattern=r"^\d+$")
 
 
 class ZoteroSyncResponse(BaseModel):
@@ -48,12 +49,12 @@ class MendeleySyncResponse(BaseModel):
 
 class ZoteroBatchSyncRequest(BaseModel):
     """Request model for batch syncing papers to Zotero"""
-    papers: List[ZoteroSyncRequest]
+    papers: List[ZoteroSyncRequest] = Field(max_length=50)
 
 
 class MendeleybatchSyncRequest(BaseModel):
     """Request model for batch syncing papers to Mendeley"""
-    papers: List[MendeleySyncRequest]
+    papers: List[MendeleySyncRequest] = Field(max_length=50)
 
 
 class BatchZoteroSyncResponse(BaseModel):

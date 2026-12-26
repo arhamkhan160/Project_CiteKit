@@ -1,303 +1,137 @@
-import requests
-import json
-from typing import Dict, List, Optional, Any, TypedDict
-from langgraph.graph import StateGraph, END
-from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage
-from app.config import get_settings
-import urllib.parse
+import logging
+from typing import Any, Dict, Optional, TypedDict
 
-settings = get_settings()
+import requests
+from langgraph.graph import END, StateGraph
+
+from app.services.doi import normalize_doi
+
+logger = logging.getLogger(__name__)
+
 
 class SecretaryZoteroAgentState(TypedDict):
     paper_data: Dict
     zotero_result: Optional[Dict]
-    errors: List[str]
+
 
 class SecretaryMendeleyAgentState(TypedDict):
     paper_data: Dict
     mendeley_result: Optional[Dict]
-    errors: List[str]
 
-def push_to_zotero(
-    paper: Dict[str, Any],
-    api_token: str,
-    user_zotero_id: str,
-    tags: Optional[List[str]] = None
-) -> Dict[str, Any]:
-    """
-    Push a paper to Zotero using their API.
-    
-    Args:
-        paper: Paper data containing title, author, DOI, abstract, year
-        api_token: Zotero API token
-        user_zotero_id: User's Zotero ID
-        tags: Optional list of tags to attach
-    
-    Returns:
-        Dict with success status and Zotero item key
-    """
+
+def _split_authors(authors: Optional[str]) -> list[tuple[str, str]]:
+    """'Ada B. Lovelace, Plato' -> [('Ada B.', 'Lovelace'), ('', 'Plato')]"""
+    names = [name.split() for name in (authors or "").split(",") if name.strip()]
+    return [(" ".join(parts[:-1]), parts[-1]) for parts in names]
+
+
+def _failure(service: str, error: str) -> Dict[str, Any]:
+    return {"success": False, "message": f"Failed to push to {service}", "error": error}
+
+
+def push_to_zotero(paper: Dict[str, Any]) -> Dict[str, Any]:
+    """Create a journal article in the user's Zotero library."""
+    item = {
+        "itemType": "journalArticle",
+        "title": paper["title"],
+        "creators": [
+            {"creatorType": "author", "firstName": first, "lastName": last}
+            if first
+            else {"creatorType": "author", "name": last}
+            for first, last in _split_authors(paper.get("author"))
+        ],
+        "abstractNote": paper.get("abstract") or "",
+        "date": str(paper.get("year") or ""),
+        "DOI": normalize_doi(paper["doi"]),
+        "tags": [{"tag": tag} for tag in paper.get("tags") or []],
+    }
     try:
-        # Zotero API endpoint
-        base_url = f"https://api.zotero.org/users/{user_zotero_id}/items"
-        
-        # Build item data
-        item_data = {
-            "itemType": "journalArticle",
-            "title": paper.get("title", ""),
-            "creators": [],
-            "abstract": paper.get("abstract", ""),
-            "date": str(paper.get("year", "")),
-        }
-        
-        # Add DOI if available
-        if paper.get("doi"):
-            item_data["DOI"] = paper["doi"].replace("https://doi.org/", "")
-        
-        # Parse authors
-        if paper.get("author"):
-            authors = paper["author"].split(",")
-            for author in authors:
-                author = author.strip()
-                if author:
-                    name_parts = author.split()
-                    if len(name_parts) >= 2:
-                        item_data["creators"].append({
-                            "creatorType": "author",
-                            "firstName": " ".join(name_parts[:-1]),
-                            "lastName": name_parts[-1]
-                        })
-                    else:
-                        item_data["creators"].append({
-                            "creatorType": "author",
-                            "name": author
-                        })
-        
-        # Add tags
-        if tags:
-            item_data["tags"] = [{"tag": tag} for tag in tags]
-        
-        # Prepare request
-        headers = {
-            "Zotero-API-Version": "3",
-            "Authorization": f"Bearer {api_token}",
-            "Content-Type": "application/json"
-        }
-        
-        # Create the item
         response = requests.post(
-            base_url,
-            json=[{"itemType": "journalArticle", **item_data}],
-            headers=headers,
-            timeout=10
+            f"https://api.zotero.org/users/{paper['user_zotero_id']}/items",
+            json=[item],
+            headers={
+                "Zotero-API-Version": "3",
+                "Authorization": f"Bearer {paper['zotero_api_token']}",
+            },
+            timeout=10,
         )
-        
-        if response.status_code in [200, 201]:
-            # Extract the key from response header or body
-            location = response.headers.get("Location", "")
-            zotero_key = location.split("/")[-1] if location else "unknown"
-            
-            return {
-                "success": True,
-                "zotero_id": zotero_key,
-                "message": f"Successfully pushed to Zotero with key {zotero_key}",
-                "error": None
-            }
-        else:
-            error_msg = f"Zotero API returned status {response.status_code}: {response.text}"
-            return {
-                "success": False,
-                "zotero_id": None,
-                "message": f"Failed to push to Zotero",
-                "error": error_msg
-            }
-    
-    except Exception as e:
+        if not response.ok:
+            return _failure("Zotero", f"Zotero API returned status {response.status_code}")
+
+        # Zotero answers 200 even when it rejects the item, so read the body
+        body = response.json()
+        created = body.get("successful", {}).get("0")
+        if not created:
+            reason = body.get("failed", {}).get("0", {}).get("message")
+            return _failure("Zotero", reason or "Zotero did not create the item")
         return {
-            "success": False,
-            "zotero_id": None,
-            "message": "Failed to push to Zotero",
-            "error": str(e)
+            "success": True,
+            "zotero_id": created["key"],
+            "message": f"Successfully pushed to Zotero with key {created['key']}",
         }
+    except requests.RequestException as e:
+        logger.warning("Zotero request failed: %s", type(e).__name__)
+        return _failure("Zotero", "Could not reach Zotero")
+
+
+def push_to_mendeley(paper: Dict[str, Any]) -> Dict[str, Any]:
+    """Create a journal document in the user's Mendeley library."""
+    document = {
+        "type": "journal",
+        "title": paper["title"],
+        "abstract": paper.get("abstract"),
+        "year": paper.get("year"),
+        "identifiers": {"doi": normalize_doi(paper["doi"])},
+        "authors": [
+            {"first_name": first, "last_name": last}
+            for first, last in _split_authors(paper.get("author"))
+        ],
+        "keywords": paper.get("tags"),
+    }
+    try:
+        response = requests.post(
+            "https://api.mendeley.com/documents",
+            json={k: v for k, v in document.items() if v},
+            headers={
+                "Authorization": f"Bearer {paper['mendeley_access_token']}",
+                "Content-Type": "application/vnd.mendeley-document.1+json",
+            },
+            timeout=10,
+        )
+        if not response.ok:
+            return _failure(
+                "Mendeley", f"Mendeley API returned status {response.status_code}"
+            )
+        mendeley_id = response.json()["id"]
+        return {
+            "success": True,
+            "mendeley_id": mendeley_id,
+            "message": f"Successfully pushed to Mendeley with ID {mendeley_id}",
+        }
+    except requests.RequestException as e:
+        logger.warning("Mendeley request failed: %s", type(e).__name__)
+        return _failure("Mendeley", "Could not reach Mendeley")
+
 
 def sync_zotero_node(state: SecretaryZoteroAgentState) -> SecretaryZoteroAgentState:
-    """Sync paper data to Zotero platform only"""
-    
-    paper_data = state["paper_data"]
-    errors = state.get("errors", [])
-    zotero_result = None
-    
-    try:
-        zotero_api_token = paper_data.get("zotero_api_token")
-        user_zotero_id = paper_data.get("user_zotero_id")
-        
-        if not zotero_api_token or not user_zotero_id:
-            errors.append("Zotero credentials missing (API token and/or User ID)")
-        else:
-            zotero_result = push_to_zotero(
-                paper_data,
-                zotero_api_token,
-                user_zotero_id,
-                tags=paper_data.get("tags")
-            )
-    
-    except Exception as e:
-        errors.append(f"Zotero sync error: {str(e)}")
-    
-    return {
-        **state,
-        "zotero_result": zotero_result,
-        "errors": errors
-    }
+    return {**state, "zotero_result": push_to_zotero(state["paper_data"])}
 
-
-def push_to_mendeley(
-    paper: Dict[str, Any],
-    access_token: str,
-    tags: Optional[List[str]] = None
-) -> Dict[str, Any]:
-    """
-    Push a paper to Mendeley using their API.
-    
-    Args:
-        paper: Paper data containing title, author, DOI, abstract, year
-        access_token: Mendeley API access token
-        tags: Optional list of tags to attach
-    
-    Returns:
-        Dict with success status and Mendeley document ID
-    """
-    try:
-        # Mendeley API endpoint
-        base_url = "https://api.mendeley.com/documents"
-        
-        # Build document data
-        doc_data = {
-            "title": paper.get("title", ""),
-            "abstract": paper.get("abstract", ""),
-            "year": paper.get("year"),
-            "type": "journal"
-        }
-        
-        # Add DOI if available
-        if paper.get("doi"):
-            doc_data["identifiers"] = {
-                "doi": paper["doi"].replace("https://doi.org/", "")
-            }
-        
-        # Add authors
-        if paper.get("author"):
-            authors = paper["author"].split(",")
-            doc_data["authors"] = [
-                {"firstName": name.strip().split()[0] if name.strip().split() else "",
-                 "lastName": " ".join(name.strip().split()[1:]) if len(name.strip().split()) > 1 else name.strip()}
-                for name in authors
-                if name.strip()
-            ]
-        
-        # Add tags/keywords
-        if tags:
-            doc_data["keywords"] = tags
-        
-        # Prepare request
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json"
-        }
-        
-        # Create the document
-        response = requests.post(
-            base_url,
-            json=doc_data,
-            headers=headers,
-            timeout=10
-        )
-        
-        if response.status_code in [200, 201]:
-            response_data = response.json()
-            mendeley_id = response_data.get("id", "unknown")
-            
-            return {
-                "success": True,
-                "mendeley_id": mendeley_id,
-                "message": f"Successfully pushed to Mendeley with ID {mendeley_id}",
-                "error": None
-            }
-        else:
-            error_msg = f"Mendeley API returned status {response.status_code}: {response.text}"
-            return {
-                "success": False,
-                "mendeley_id": None,
-                "message": "Failed to push to Mendeley",
-                "error": error_msg
-            }
-    
-    except Exception as e:
-        return {
-            "success": False,
-            "mendeley_id": None,
-            "message": "Failed to push to Mendeley",
-            "error": str(e)
-        }
 
 def sync_mendeley_node(state: SecretaryMendeleyAgentState) -> SecretaryMendeleyAgentState:
-    """Sync paper data to Mendeley platform only"""
-    
-    paper_data = state["paper_data"]
-    errors = state.get("errors", [])
-    mendeley_result = None
-    
-    try:
-        mendeley_creds = paper_data.get("mendeley_credentials")
-        
-        if not mendeley_creds or "access_token" not in mendeley_creds:
-            errors.append("Mendeley credentials missing (access token required)")
-        else:
-            mendeley_result = push_to_mendeley(
-                paper_data,
-                mendeley_creds["access_token"],
-                tags=paper_data.get("tags")
-            )
-    
-    except Exception as e:
-        errors.append(f"Mendeley sync error: {str(e)}")
-    
-    return {
-        **state,
-        "mendeley_result": mendeley_result,
-        "errors": errors
-    }
-
-def create_secretary_zotero_agent():
-    """Create the secretary agent for syncing papers to Zotero only"""
-    
-    workflow = StateGraph(SecretaryZoteroAgentState)
-    
-    # Add nodes
-    workflow.add_node("sync_zotero", sync_zotero_node)
-    
-    # Define entry and exit points
-    workflow.set_entry_point("sync_zotero")
-    workflow.add_edge("sync_zotero", END)
-    
-    return workflow.compile()
+    return {**state, "mendeley_result": push_to_mendeley(state["paper_data"])}
 
 
-def create_secretary_mendeley_agent():
-    """Create the secretary agent for syncing papers to Mendeley only"""
-    
-    workflow = StateGraph(SecretaryMendeleyAgentState)
-    
-    # Add nodes
-    workflow.add_node("sync_mendeley", sync_mendeley_node)
-    
-    # Define entry and exit points
-    workflow.set_entry_point("sync_mendeley")
-    workflow.add_edge("sync_mendeley", END)
-    
-    return workflow.compile()
+def _single_node_graph(state_type, name, node):
+    graph = StateGraph(state_type)
+    graph.add_node(name, node)
+    graph.set_entry_point(name)
+    graph.add_edge(name, END)
+    return graph.compile()
 
 
-# Create the compiled agents
-secretary_zotero_agent = create_secretary_zotero_agent()
-secretary_mendeley_agent = create_secretary_mendeley_agent()
+secretary_zotero_agent = _single_node_graph(
+    SecretaryZoteroAgentState, "sync_zotero", sync_zotero_node
+)
+secretary_mendeley_agent = _single_node_graph(
+    SecretaryMendeleyAgentState, "sync_mendeley", sync_mendeley_node
+)

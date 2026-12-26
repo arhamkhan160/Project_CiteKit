@@ -1,6 +1,8 @@
+from typing import Any, Dict
+from urllib.parse import quote
+
 import requests
-from langgraph.graph import StateGraph, END
-from typing import Dict, Any
+from langgraph.graph import END, StateGraph
 
 from app.agent.cross_ref_class import CrossRefState
 from app.config import get_settings
@@ -11,14 +13,12 @@ settings = get_settings()
 # CORE API
 # ---------------------------------------------------------------------------
 
-def get_core_api_url():
-    """Returns the CORE Discover API endpoint."""
-    return "https://api.core.ac.uk/v3/discover"
+CORE_DISCOVER_URL = "https://api.core.ac.uk/v3/discover"
 
 def fetch_core_data(state: CrossRefState) -> CrossRefState:
-    """Fetch full text or download URL from CORE API using the DOI."""
+    """Fetch a full-text link from the CORE API using the DOI."""
     doi = state.get("doi")
-    
+
     if not doi:
         state["errors"].append("No DOI provided for CORE API.")
         return state
@@ -27,30 +27,25 @@ def fetch_core_data(state: CrossRefState) -> CrossRefState:
     if settings.core_api_key:
         headers["Authorization"] = f"Bearer {settings.core_api_key}"
 
-    # CORE Discover API expects a JSON payload to discover by DOI
-    payload = [{"doi": doi}]
-
     try:
-        response = requests.post(get_core_api_url(), json=payload, headers=headers)
+        response = requests.post(
+            CORE_DISCOVER_URL, json={"doi": doi}, headers=headers, timeout=10
+        )
         response.raise_for_status()
-        data = response.json()
-        
-        if data and isinstance(data, list) and len(data) > 0:
-            result = data[0]
-            if "fullText" in result and result["fullText"]:
-                state["full_text"] = result["fullText"]
-            if "downloadUrl" in result and result["downloadUrl"]:
-                state["download_url"] = result["downloadUrl"]
-                
+        link = response.json().get("fullTextLink")
+        # The link is opened in the browser, so accept web addresses only
+        if link and link.startswith(("https://", "http://")):
+            state["download_url"] = link
+
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 401:
             state["errors"].append("CORE API Unauthorized. Please check CORE API key.")
         elif e.response.status_code == 404:
              state["errors"].append(f"CORE API could not find data for DOI: {doi}")
         else:
-            state["errors"].append(f"CORE API Error: {str(e)}")
+            state["errors"].append(f"CORE API Error: status {e.response.status_code}")
     except Exception as e:
-        state["errors"].append(f"Unexpected CORE API error: {str(e)}")
+        state["errors"].append(f"Unexpected CORE API error: {type(e).__name__}")
 
     return state
 
@@ -59,65 +54,60 @@ def fetch_core_data(state: CrossRefState) -> CrossRefState:
 # OpenAlex API
 # ---------------------------------------------------------------------------
 
+def _openalex_get(path: str, **params) -> Dict[str, Any]:
+    if settings.openalex_api_key:
+        params["api_key"] = settings.openalex_api_key
+    response = requests.get(
+        f"https://api.openalex.org/{path}", params=params, timeout=10
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def fetch_openalex_metrics(state: CrossRefState) -> CrossRefState:
-    """Fetch paper from OpenAlex by DOI, extract authors, and fetch their metrics."""
+    """Look up the paper's authors in OpenAlex and fetch their metrics."""
     doi = state.get("doi")
-    
+
     if not doi:
         state["errors"].append("No DOI provided for OpenAlex API.")
         return state
-        
-    works_url = f"https://api.openalex.org/works/https://doi.org/{doi}"
-    
+
     try:
-        # 1. Fetch the work to get the author IDs
-        response = requests.get(works_url)
-        response.raise_for_status()
-        work_data = response.json()
-        
-        authorships = work_data.get("authorships", [])
-        
-        # 2. Iterate through authors and fetch their metrics
-        for authorship in authorships:
-            author_data = authorship.get("author", {})
-            author_id_url = author_data.get("id")
-            author_name = author_data.get("display_name", "Unknown Author")
-            
-            if not author_id_url:
-                continue
-                
-            # Extract the ID from the URL (e.g., https://openalex.org/A123 -> A123)
-            # Or we can just query the URL directly since it behaves as an API endpoint
-            try:
-                author_response = requests.get(author_id_url)
-                author_response.raise_for_status()
-                author_details = author_response.json()
-                
-                summary_stats = author_details.get("summary_stats", {})
-                
-                metrics = {
-                    "name": author_name,
-                    "openalex_id": author_id_url,
-                    "h_index": summary_stats.get("h_index", 0),
-                    "i10_index": summary_stats.get("i10_index", 0)
-                }
-                
-                # Make sure the list exists in state before appending
-                if "authors_metrics" not in state or state["authors_metrics"] is None:
-                    state["authors_metrics"] = []
-                    
-                state["authors_metrics"].append(metrics)
-                
-            except Exception as e:
-                state["errors"].append(f"Error fetching metrics for author {author_name}: {str(e)}")
-                
+        work = _openalex_get(f"works/doi:{quote(doi, safe='/')}", select="authorships")
+        # e.g. https://openalex.org/A123 -> A123
+        ids = [
+            a["author"]["id"].rsplit("/", 1)[-1]
+            for a in work.get("authorships", [])
+            if (a.get("author") or {}).get("id")
+        ][:50]  # one page of results
+        if not ids:
+            return state
+
+        found = _openalex_get(
+            "authors",
+            filter="openalex:" + "|".join(ids),
+            select="id,display_name,summary_stats",
+            per_page=50,
+        )["results"]
+        found.sort(key=lambda a: ids.index(a["id"].rsplit("/", 1)[-1])
+                   if a["id"].rsplit("/", 1)[-1] in ids else len(ids))
+        state["authors_metrics"] = [
+            {
+                "name": a.get("display_name") or "Unknown Author",
+                "openalex_id": a["id"],
+                "h_index": (a.get("summary_stats") or {}).get("h_index", 0),
+                "i10_index": (a.get("summary_stats") or {}).get("i10_index", 0),
+            }
+            for a in found
+        ]
+
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 404:
             state["errors"].append(f"OpenAlex could not find work for DOI: {doi}")
         else:
-            state["errors"].append(f"OpenAlex Works HTTP Error: {str(e)}")
+            state["errors"].append(f"OpenAlex Works HTTP Error: status {e.response.status_code}")
     except Exception as e:
-        state["errors"].append(f"Unexpected OpenAlex error: {str(e)}")
+        state["errors"].append(f"Unexpected OpenAlex error: {type(e).__name__}")
 
     return state
 
@@ -147,10 +137,10 @@ def fetch_dimensions_metrics(state: CrossRefState) -> CrossRefState:
         state["errors"].append("No DOI provided for Dimensions Metrics API.")
         return state
 
-    url = f"{DIMENSIONS_METRICS_BASE_URL}/{doi}"
+    url = f"{DIMENSIONS_METRICS_BASE_URL}/{quote(doi, safe='/')}"
 
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url, timeout=4)  # extra data; do not hold up a search
         response.raise_for_status()
         data = response.json()
 
@@ -173,11 +163,11 @@ def fetch_dimensions_metrics(state: CrossRefState) -> CrossRefState:
                 "Register at https://www.dimensions.ai/metricssignup/ for non-commercial use."
             )
         else:
-            state["errors"].append(f"Dimensions Metrics API HTTP error {status}: {str(e)}")
+            state["errors"].append(f"Dimensions Metrics API HTTP error {status}")
     except requests.exceptions.Timeout:
         state["errors"].append("Dimensions Metrics API: Request timed out.")
     except Exception as e:
-        state["errors"].append(f"Unexpected Dimensions Metrics API error: {str(e)}")
+        state["errors"].append(f"Unexpected Dimensions Metrics API error: {type(e).__name__}")
 
     return state
 

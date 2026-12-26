@@ -29,7 +29,7 @@ backend/
 │       └── __init__.py      # Pydantic models
 ├── requirements.txt
 ├── .env
-├── supabase_setup.md        # Database setup instructions
+├── migration.sql            # Database setup
 └── README.md
 ```
 
@@ -53,25 +53,11 @@ pip install -r requirements.txt
 
 ### 2. Environment Variables
 
-Create a `.env` file with your Supabase credentials:
-
-```env
-SUPABASE_URL=https://your-project-id.supabase.co
-SUPABASE_KEY=your_supabase_anon_key
-SUPABASE_JWT_SECRET=your_supabase_jwt_secret
-APP_URL=http://localhost:8000
-FRONTEND_URL=http://localhost:3000
-```
-
-**Where to find these values:**
-- Go to your Supabase project → **Settings** → **API**
-- `SUPABASE_URL` = Project URL
-- `SUPABASE_KEY` = anon public key
-- `SUPABASE_JWT_SECRET` = JWT Secret (under JWT Settings)
+Copy `.env.example` to `.env` and fill it in. The comments say where to find each value.
 
 ### 3. Database Setup
 
-See `supabase_setup.md` for complete database setup instructions.
+Run `migration.sql` in the Supabase SQL Editor. It sets up a new project or upgrades an existing one.
 
 ### 4. Run the Server
 
@@ -93,7 +79,7 @@ uvicorn app.main:app --reload --port 8000
 | POST | `/auth/signup` | Register new user | No |
 | POST | `/auth/login` | Login with email/password | No |
 | POST | `/auth/refresh` | Refresh access token | No |
-| POST | `/auth/logout` | Logout user | No |
+| POST | `/auth/logout` | Logout user | Yes |
 | POST | `/auth/reset-password` | Send password reset email | No |
 | POST | `/auth/resend-confirmation` | Resend email confirmation | No |
 
@@ -176,6 +162,6 @@ const response = await fetch('http://localhost:8000/users/me', {
 
 | Issue | Solution |
 |-------|----------|
-| "Invalid JWT" error | Check `SUPABASE_JWT_SECRET` is correct |
+| "Invalid or expired token" | Log in again, and check `SUPABASE_URL` |
 | "Email not confirmed" | Disable email confirmation in Supabase for testing |
-| Profile not found | Ensure database trigger is set up (see `supabase_setup.md`) |
+| Profile not found | Ensure database trigger is set up (run `migration.sql`) |

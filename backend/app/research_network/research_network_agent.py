@@ -1,7 +1,9 @@
-import requests
-import httpx
 import urllib.parse
-from typing import Dict, List, Optional, Any
+from typing import Any, Dict, List, Optional
+
+import requests
+
+from app.services.doi import normalize_doi
 
 SEMANTIC_SCHOLAR_BASE_URL = "https://api.semanticscholar.org/graph/v1"
 
@@ -18,17 +20,6 @@ REFERENCE_FIELDS = [
     "isOpenAccess", "citationCount", "referenceCount",
     "influentialCitationCount", "publicationVenue"
 ]
-
-
-def clean_doi(doi: str) -> str:
-    """Normalize DOI by stripping common prefixes."""
-    return (
-        doi.replace("https://doi.org/", "")
-           .replace("http://doi.org/", "")
-           .replace("doi.org/", "")
-           .replace("DOI:", "")
-           .strip()
-    )
 
 
 def parse_authors(authors: Optional[List[Dict]]) -> Optional[List[Dict]]:
@@ -56,68 +47,29 @@ def _handle_response(response: requests.Response, identifier: str) -> Dict[str, 
     }
 
 
-def _handle_httpx_response(response: httpx.Response, identifier: str) -> Dict[str, Any]:
-    """Shared response handler for async httpx requests."""
-    if response.status_code == 200:
-        return {"success": True, "data": response.json(), "error": None}
-    if response.status_code == 404:
-        return {"success": False, "data": None, "error": f"Paper not found: {identifier}"}
-    return {
-        "success": False,
-        "data": None,
-        "error": f"Semantic Scholar error {response.status_code}: {response.text[:200]}"
-    }
-
 def fetch_paper_by_doi(doi: str) -> Dict[str, Any]:
     """Fetch paper data from Semantic Scholar using DOI (sync)."""
     try:
-        clean = clean_doi(doi)
+        clean = normalize_doi(doi)
         url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{urllib.parse.quote(clean, safe='/')}"
         response = requests.get(url, params={"fields": ",".join(PAPER_FIELDS)}, timeout=15)
         return _handle_response(response, f"DOI: {clean}")
     except requests.exceptions.Timeout:
         return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
     except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
+        return {"success": False, "data": None, "error": f"Semantic Scholar request failed: {type(e).__name__}"}
 
 
 def fetch_reference_details(paper_id: str) -> Dict[str, Any]:
     """Fetch detailed information for a paper by Semantic Scholar ID (sync)."""
     try:
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{paper_id}"
+        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{urllib.parse.quote(paper_id, safe='')}"
         response = requests.get(url, params={"fields": ",".join(REFERENCE_FIELDS)}, timeout=15)
         return _handle_response(response, f"ID: {paper_id}")
     except requests.exceptions.Timeout:
         return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
     except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
-    
-
-async def fetch_paper_by_doi_async(doi: str) -> Dict[str, Any]:
-    """Fetch paper data from Semantic Scholar using DOI (async)."""
-    try:
-        clean = clean_doi(doi)
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{urllib.parse.quote(clean, safe='/')}"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params={"fields": ",".join(PAPER_FIELDS)}, timeout=15)
-        return _handle_httpx_response(response, f"DOI: {clean}")
-    except httpx.TimeoutException:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
-
-
-async def fetch_reference_details_async(paper_id: str) -> Dict[str, Any]:
-    """Fetch detailed information for a paper by Semantic Scholar ID (async)."""
-    try:
-        url = f"{SEMANTIC_SCHOLAR_BASE_URL}/paper/{paper_id}"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params={"fields": ",".join(REFERENCE_FIELDS)}, timeout=15)
-        return _handle_httpx_response(response, f"ID: {paper_id}")
-    except httpx.TimeoutException:
-        return {"success": False, "data": None, "error": "Semantic Scholar request timed out"}
-    except Exception as e:
-        return {"success": False, "data": None, "error": str(e)}
+        return {"success": False, "data": None, "error": f"Semantic Scholar request failed: {type(e).__name__}"}
 
 
 def format_paper_response(api_response: Dict) -> Dict[str, Any]:
